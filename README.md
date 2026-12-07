@@ -64,11 +64,12 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
   - **Spot:** how you're doing against the spot's estimate; hover the overlay to see what the estimate is made of
   - **Better:** a better spot nearby, if there is one
   - **Drops here:** a table of the mats that drop from the mobs you're killing now (the ones you've killed in the last 3 minutes): how many you got, the chance a kill drops each, what each sells for, and how its price moved this week. Grey vendor trash is added up on one line.
-  Right-click the overlay for options.
+  Right-click the overlay for options. Set it to click through (in settings, its right-click menu, or `/ff clickthrough`) and the mouse goes to the game behind it; hold Alt to click, drag or right-click it.
 - **The minimap button** opens the window; right-click it for settings, drag it to move it.
-- **Settings:** Esc > Options > AddOns > FarmForever, or `/ff settings`. They cover the overlay's size and background, auction house reading, vendor-only prices, the time you spend per kill looting and walking, sharing, and forgetting data.
+- **Settings:** Esc > Options > AddOns > FarmForever, or `/ff settings`. They cover the overlay's size, opacity and background, clicking through it, auction house reading, vendor-only prices, the time you spend per kill looting and walking, sharing, and forgetting data.
 - **More commands:**
   - `/ff overlay` shows or hides the overlay.
+  - `/ff clickthrough` lets clicks go through the overlay to the game, or stops that. Hold Alt to use the overlay while it's on.
   - `/ff go` routes you to the best spot for you right now.
   - `/ff new` starts a new session.
   - `/ff export` gives you your data as a code to paste to friends (on Discord, say), and `/ff import` adds a friend's code. Handy when the hidden channel doesn't work for you.

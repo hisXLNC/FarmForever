@@ -97,6 +97,7 @@ function ns.initDB()
         schema = 1, mobs = {}, crowd = {}, chars = {},
         settings = { share = true, vendorOnly = false, overhead = 12, showUnsafe = false, tab = "spots",
             autoScan = true, overlay = true, overlayLocked = false, overlayScale = 1, overlayAlpha = 0.55,
+            overlayOpacity = 1, overlayClickThrough = false,
             suggest = true, minimapButton = true, minimapAngle = 200, announce = true, overlayDrops = true },
     })
     ns.db = FarmForeverDB

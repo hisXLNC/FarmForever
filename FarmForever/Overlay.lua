@@ -5,7 +5,8 @@
 --   Spot    how you're doing against this spot's estimate (what it's made of is in the tooltip)
 --   Better  a better spot nearby, when there is one
 -- then a table of the mats that drop where you are: how many you got, the chance, the price.
--- Drag it to move it; right-click it for options.
+-- Drag it to move it; right-click it for options. Set to click through, the mouse goes to the
+-- game behind it, unless you hold Alt.
 
 local _, ns = ...
 local C = ns.calc
@@ -268,15 +269,30 @@ local function place()
     if p then o:SetPoint(p[1], UIParent, p[1], p[2], p[3]) else o:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -220, -240) end
 end
 
+-- overlayMouse lets the mouse at the overlay, unless it's set to click through and you aren't
+-- holding Alt (or are still dragging it).
+local dragging = false
+local function overlayMouse()
+    if not o then return end
+    local through = ns.db.settings.overlayClickThrough and not dragging and not (IsAltKeyDown and IsAltKeyDown())
+    o:EnableMouse(not through)
+end
+
 function ns.overlayLook()
     if not o then return end
     local st = ns.db.settings
     o:SetScale(st.overlayScale or 1)
+    o:SetAlpha(st.overlayOpacity or 1)
     o.bg:SetColorTexture(0, 0, 0, st.overlayAlpha or 0.55)
     o:SetMovable(not st.overlayLocked)
-    o:EnableMouse(true)
+    overlayMouse()
     o:SetShown(st.overlay)
     place()
+end
+
+function ns.setOverlayClickThrough(on)
+    ns.db.settings.overlayClickThrough = on and true or false
+    ns.overlayLook()
 end
 
 -- Layout, in pixels: the overlay's width, the label column, and the drop columns from the right.
@@ -343,6 +359,9 @@ local function menu()
                 ns.db.settings.overlayLocked = not ns.db.settings.overlayLocked
                 ns.overlayLook()
             end)
+            root:CreateCheckbox("Click through (hold Alt to use it)", function() return ns.db.settings.overlayClickThrough end, function()
+                ns.setOverlayClickThrough(not ns.db.settings.overlayClickThrough)
+            end)
             root:CreateButton("Settings", ns.openSettings)
             root:CreateButton("Hide the overlay", function() ns.setOverlay(false) end)
         end)
@@ -364,6 +383,9 @@ function ns.overlayTooltip(owner)
     end
     GameTooltip:AddLine("Gained counts coin, and items at what they sell for now.", 0.8, 0.8, 0.8, true)
     GameTooltip:AddLine("Click to open the window. Drag to move. Right-click for options.", 0.8, 0.8, 0.8, true)
+    if ns.db.settings.overlayClickThrough then
+        GameTooltip:AddLine("Clicks go through to the game unless you hold Alt.", 0.8, 0.8, 0.8, true)
+    end
     GameTooltip:Show()
 end
 
@@ -401,12 +423,19 @@ local function build()
         r.line:SetColorTexture(1, 1, 1, 0.12)
         o.rows[i] = r
     end
-    o:SetScript("OnDragStart", function(self) if not ns.db.settings.overlayLocked then self:StartMoving() end end)
+    o:SetScript("OnDragStart", function(self)
+        if not ns.db.settings.overlayLocked then dragging = true self:StartMoving() end
+    end)
     o:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
+        dragging = false
         local point, _, _, x, y = self:GetPoint()
         ns.db.settings.overlayPos = { point, x, y }
+        overlayMouse()
     end)
+    -- Holding Alt makes a click-through overlay usable.
+    o:RegisterEvent("MODIFIER_STATE_CHANGED")
+    o:SetScript("OnEvent", overlayMouse)
     o:SetScript("OnClick", function(_, button)
         if button == "RightButton" then menu() else FarmForever_Toggle() end
     end)

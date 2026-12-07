@@ -123,9 +123,13 @@ local function build()
         "overlay", function(on) ns.setOverlay(on) end)
     y = checkbox(body, y, "Lock the overlay in place", "Stops it moving when you drag it.", "overlayLocked",
         function(on) ns.db.settings.overlayLocked = on ns.overlayLook() end)
+    y = checkbox(body, y, "Click through the overlay", "The mouse goes to the game behind it, so it never gets in the way. Hold Alt to click, drag or right-click it.",
+        "overlayClickThrough", function(on) ns.setOverlayClickThrough(on) end)
     y = checkbox(body, y, "Show what drops here on the overlay", "The mats you've looted where you're farming and what the spot is known to drop, with what each sells for.",
         "overlayDrops", function(on) ns.db.settings.overlayDrops = on if ns.overlayRefresh then ns.overlayRefresh() end end)
     y = slider(body, y, "Overlay size", "How big the overlay is.", "overlayScale", 0.6, 1.6, 0.05,
+        function(v) return math.floor(v * 100 + 0.5) .. "%" end, function() ns.overlayLook() end)
+    y = slider(body, y, "Overlay opacity", "How see-through the whole overlay is, text and all.", "overlayOpacity", 0.2, 1, 0.05,
         function(v) return math.floor(v * 100 + 0.5) .. "%" end, function() ns.overlayLook() end)
     y = slider(body, y, "Overlay background", "How dark the panel behind the overlay's text is.", "overlayAlpha", 0, 1, 0.05,
         function(v) return math.floor(v * 100 + 0.5) .. "%" end, function() ns.overlayLook() end)
@@ -174,6 +178,8 @@ local function build()
             ns.print("this character's farming data forgotten.")
         end)
     end)
+    -- The page scrolls as far as its last row.
+    if body ~= panel then body:SetHeight(-y + 60) end
 
     panel:SetScript("OnShow", function()
         for _, r in ipairs(refreshers) do r() end

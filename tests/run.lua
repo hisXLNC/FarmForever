@@ -453,6 +453,29 @@ test("window, overlay and settings open and fill in", function()
     SlashCmdList.FARMFOREVER("help")
 end)
 
+test("overlay opacity, and clicking through it unless you hold Alt", function()
+    local W, ns = fresh()
+    ns.setOverlay(true)
+    local o = FarmForeverOverlay
+    check(o:GetAlpha() == 1 and o:IsMouseEnabled(), "fully opaque and takes clicks by default")
+    ns.db.settings.overlayOpacity = 0.5
+    ns.overlayLook()
+    check(o:GetAlpha() == 0.5, "opacity applies to the whole overlay")
+    SlashCmdList.FARMFOREVER("clickthrough")
+    check(ns.db.settings.overlayClickThrough and not o:IsMouseEnabled(), "click-through lets the mouse through")
+    W.alt = true
+    W.fire("MODIFIER_STATE_CHANGED", "LALT", 1)
+    check(o:IsMouseEnabled(), "holding Alt makes it usable")
+    o.scripts.OnDragStart(o)
+    W.alt = false
+    W.fire("MODIFIER_STATE_CHANGED", "LALT", 0)
+    check(o:IsMouseEnabled(), "letting go of Alt mid-drag doesn't drop it")
+    o.scripts.OnDragStop(o)
+    check(not o:IsMouseEnabled(), "after the drag, clicks go through again")
+    SlashCmdList.FARMFOREVER("clickthrough")
+    check(not ns.db.settings.overlayClickThrough and o:IsMouseEnabled(), "and it can be switched off")
+end)
+
 test("overlay shows what you gained from coin and items, and today's total", function()
     local W, ns = fresh()
     local C = ns.calc

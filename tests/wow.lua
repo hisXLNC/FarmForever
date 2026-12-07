@@ -65,6 +65,10 @@ local function stub()
         if k == "GetText" then return function(s) return s.text end end
         if k == "SetChecked" then return function(s, v) s.checked = v end end
         if k == "GetChecked" then return function(s) return s.checked end end
+        if k == "EnableMouse" then return function(s, v) s.mouse = v and true or false end end
+        if k == "IsMouseEnabled" then return function(s) return s.mouse ~= false end end
+        if k == "SetAlpha" then return function(s, v) s.alpha = v end end
+        if k == "GetAlpha" then return function(s) return rawget(s, "alpha") or 1 end end
         if k == "RegisterEvent" then return function(s, e)
             if e:find("^UNKNOWN") then error("Attempt to register unknown event") end
             s.events[e] = true
@@ -86,6 +90,8 @@ GameTooltip.lines = {}
 GameTooltip.AddLine = function(_, t) table.insert(GameTooltip.lines, t) end
 GameTooltip.AddDoubleLine = function(_, a, b) table.insert(GameTooltip.lines, a .. " | " .. b) end
 SlashCmdList = {}
+W.alt = false
+function IsAltKeyDown() return W.alt end
 
 function W.fire(event, ...)
     for _, f in ipairs(frames) do
