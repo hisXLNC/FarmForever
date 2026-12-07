@@ -8,10 +8,11 @@ For every farm spot it shows an estimate, and the three numbers it's made from:
 
 | | What it means |
 |---|---|
-| **Estimate** | What you can expect to make an hour. It starts from *should make*, and moves towards what you and players like you actually made, the more time is spent farming there. |
-| **Should make** | What you should make an hour. It's based on how fast your stats say you should kill the mobs there, and what they drop at current auction house prices. |
+| **Expected** | The best guess of what you'll make an hour, and what the list is ranked by. Until someone has farmed a spot, it's the same as *By your stats* (marked *stats*). After that it moves towards what you and players like you actually made, the more time is spent farming there. |
+| **By your stats** | Worked out from your character alone: how fast your level, gear and spec should kill the mobs there, resting, looting and walking time, and what they drop at current auction house prices. |
 | **You made** | What you actually made an hour there, at about your current level. |
 | **Players like you** | What other FarmForever players of about your level and gear made there (the middle figure of them). |
+| **For you** | *safe*, *risky* or *can't*, judged against your character (below). Hover a spot for the reason. |
 
 You don't have to kill or loot anything to get an estimate. Spots come from three places:
 - **Mobs you see:** their nameplates as you pass by, and mobs you hover over or target.
@@ -20,14 +21,14 @@ You don't have to kill or loot anything to get an estimate. Spots come from thre
 
 The list is always ranked at your auction house prices. When a spot's main drop gets cheaper, the spot drops down the list. It's marked **over-farmed** when that drop's price has fallen 15% or more in a week, or half as much again is for sale. A spot is marked **busy** when other FarmForever players have farmed there in the last 3 hours, and its estimate is lowered, since there are fewer mobs to go round.
 
-Spots are hidden if you can't farm them:
+A spot is *safe* when its mobs are at most 1 level above you, aren't elites you can't handle, die in under a minute, and cost you less than 60% of your health a kill (worked out from your health and armor against the mobs' level). Spots are hidden (*can't*) if you can't farm them:
 - the mobs are 3 or more levels above you
 - the mobs are elites you can't solo
 - the mobs would take more health than you have
 - the mobs take over a minute to kill
 - players like you keep dying there
 
-If you'd lose most of your health on each kill, the spot is marked **risky** instead of hidden.
+A spot is marked *risky* instead of hidden when the mobs are 2 levels above you, a kill costs most of your health, or players like you sometimes die there.
 
 ## Install
 
@@ -44,7 +45,7 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
   - Click a spot to route there. With [Polestar](https://www.curseforge.com/wow/addons/polestar) installed, its arrow takes you around the terrain, by flight path and boat when that's quicker, and lets go when you arrive. Otherwise [TomTom](https://www.curseforge.com/wow/addons/tomtom)'s arrow points the way. Either way the spot gets a pin on your map.
   - With Polestar, the **Trip** column says how long it takes to get there from where you are, and the list counts it: a spot a little richer but 40 minutes away doesn't beat a good one next door.
   - Hover a spot to see what to farm there, its main drops at your prices and how those prices moved this week.
-  - Click a column heading to sort by it.
+  - Click a column heading to sort by it. Drag the edge of a heading to resize that column (double-click the edge to reset it); the window widens with it. Drag the bottom-right corner to make the list taller.
 - **The overlay** is a small panel you can drag anywhere. It shows:
   - this session's gold per hour
   - your kill speed compared with what it should be
@@ -79,7 +80,7 @@ Until someone loots a mob, its value per kill is a guess from its level. The too
 
 **Prices over time.** Each time FarmForever reads the auction house, it keeps that day's price and how many were for sale, for the last 14 days, for things mobs drop. That's how it tells a falling price or a glut from a normal day.
 
-**The estimate.** *Should make* counts as half an hour of farming. *Players like you* counts for the time they spent there, up to 4 hours. Your own time there counts double, since it's you. The estimate is the average of the three, weighted by those times. So it starts from your stats, and the more anyone farms a spot, the more it reflects what was really made there.
+**Expected.** *By your stats* counts as half an hour of farming. *Players like you* counts for the time they spent there, up to 4 hours. Your own time there counts double, since it's you. *Expected* is the average of the three, weighted by those times. So it starts from your stats, and the more anyone farms a spot, the more it reflects what was really made there.
 
 **Measuring.** WoW: Forever, like Midnight, doesn't let addons read the combat log, so FarmForever measures from what it can see:
 - **Kills** are the corpses you loot.

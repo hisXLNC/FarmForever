@@ -3,20 +3,22 @@
 local _, ns = ...
 local C = ns.calc
 
-local ROWS, ROW_H = 13, 22
-local W, H = 920, 470
+local ROW_H, MAX_ROWS = 22, 40
+local W, H = 920, 470            -- starting size; the width follows the columns, the height is yours
+local TOP, BOTTOM = 132, 34      -- room above the list and below it
+local MIN_COL = 36
 local frame, rows, header, scroll, tabs, unsafeBox, emptyText = nil, {}, {}, 0, {}, nil, nil
 local data = {}
 
 local SPOT_COLS = {
     { key = "place", title = "Place", w = 190 },
     { key = "mobs", title = "Mobs", w = 150 },
-    { key = "worth", title = "Estimate", w = 90, sort = true, tip = "What you can expect to make an hour here. It starts from what you should make, and moves towards what you and players like you actually made, the more time you spend farming here. The list is ranked by this, less the trip there when Polestar can time it." },
+    { key = "worth", title = "Expected", w = 120, sort = true, tip = "The best guess of what you'll make an hour here, and what the list is ranked by.\n\nUntil someone has farmed here it's the same as 'By your stats' (marked 'stats'). Once you or players like you farm here, it moves towards what was actually made: the more time farmed, the more the real results count, and your own time counts double. The trip there is allowed for when Polestar can time it." },
     { key = "trip", title = "Trip", w = 60, tip = "How long it takes to get there from where you are, by Polestar's travel planner (flight paths and boats included). Needs Polestar." },
-    { key = "theory", title = "Should make", w = 90, sort = true, tip = "What you should make an hour, from how fast your level, gear and spec should kill these mobs, and what they drop at today's prices." },
+    { key = "theory", title = "By your stats", w = 95, sort = true, tip = "Worked out from your character alone: how fast your level, gear and spec should kill these mobs, how much resting that needs, the time to loot and walk to the next one, and what they drop at today's prices. Never changes because of what anyone actually made." },
     { key = "you", title = "You made", w = 80, sort = true, tip = "What you actually made an hour here, at about your current level." },
     { key = "players", title = "Players like you", w = 110, sort = true, tip = "What players of about your level and gear made an hour here (the middle of them)." },
-    { key = "status", title = "", w = 110 },
+    { key = "status", title = "For you", w = 120, tip = "Whether you can farm here, judged against your character:\n\n|cff55dd55safe|r: the mobs are at most 1 level above you, not elites you can't handle, die in under a minute, and cost you less than 60% of your health each.\n|cffffaa33risky|r: 2 levels above you, or each kill costs most of your health, or players like you sometimes die there.\n|cffff5555can't|r: 3+ levels above you, elites, would likely kill you, take over a minute each, or players like you often die there (hidden unless you tick 'Show places you can't farm').\n\nHealth cost uses your health and armor against the mobs' level. Hover a row for the reason." },
 }
 local DUNGEON_COLS = {
     { key = "name", title = "Dungeon", w = 230 },
@@ -99,6 +101,12 @@ local function spotTooltip(owner, row)
     GameTooltip:AddLine(place(row))
     if row.status ~= "ok" then
         GameTooltip:AddLine((row.status == "no" and "You can't farm here: " or "Careful: ") .. (row.why or ""), 1, 0.4, 0.3, true)
+    elseif row.mobs[1] then
+        local m = row.mobs[1]
+        local above = (m.info.max or 0) - (ns.stats().level or 0)
+        GameTooltip:AddLine(("Safe for you: %s, about %ds a kill, costing about %d%% of your health."):format(
+            above > 0 and (above .. " level above you") or above == 0 and "your level" or (-above .. " levels below you"),
+            m.th.ttk + 0.5, math.min(m.th.share, 9.99) * 100), 0.33, 0.87, 0.33, true)
     end
     local g = row.guide
     if g then
@@ -188,30 +196,56 @@ local function setRow(r, row)
             (row.minutes or row.playerMinutes) and (math.floor((row.minutes or row.playerMinutes) + 0.5) .. " min") or "",
             row.solo > 0 and "|cff55dd55done solo|r" or "" }
     else
-        texts = { place(row), mobsText(row), "|cffffd100" .. gph(row.expected) .. "|r", trip(row.trip), gph(row.theory), gph(row.you),
+        texts = { place(row), mobsText(row), "|cffffd100" .. gph(row.expected) .. "|r" .. ((row.you or row.players) and "" or " |cff888888stats|r"), trip(row.trip), gph(row.theory), gph(row.you),
             row.players and (gph(row.players) .. " |cffaaaaaa(" .. row.playersN .. ")|r") or gph(nil),
-            COLOR[row.status] .. (row.status == "ok" and "good" or row.status == "risky" and "risky" or "can't") .. "|r"
+            COLOR[row.status] .. (row.status == "ok" and "safe" or row.status == "risky" and "risky" or "can't") .. "|r"
                 .. (row.over and " |cffffaa33over-farmed|r" or (row.busy or 0) > 0 and " |cffffaa33busy|r" or "") }
     end
     for i, c in ipairs(r.cells) do c:SetText(texts[i] or "") end
     r:Show()
 end
 
+function ns.colWidth(col)
+    local saved = ns.db.settings.colW and ns.db.settings.colW[ns.db.settings.tab .. ":" .. col.key]
+    return math.max(MIN_COL, saved or col.w)
+end
+
+local function visibleRows()
+    return math.max(3, math.min(MAX_ROWS, math.floor((frame:GetHeight() - TOP - BOTTOM) / ROW_H)))
+end
+
+-- fit sizes the window to its columns, and the rows and text to the window.
+local function fit()
+    local total = 0
+    for _, col in ipairs(cols()) do total = total + ns.colWidth(col) end
+    local screen = UIParent.GetWidth and UIParent:GetWidth() or 0
+    local width = math.max(700, total + 24)
+    if screen and screen > 0 then width = math.min(width, screen) end
+    frame:SetWidth(width)
+    for _, fs in ipairs({ frame.line1, frame.line2, frame.footer }) do fs:SetWidth(width - 28) end
+    emptyText:SetWidth(width - 120)
+    for i = 1, MAX_ROWS do
+        if rows[i] then rows[i]:SetWidth(width - 24) end
+    end
+end
+
 local function layoutColumns()
+    fit()
     local x = 12
     for i, col in ipairs(cols()) do
+        local w = ns.colWidth(col)
         header[i]:ClearAllPoints()
         header[i]:SetPoint("TOPLEFT", frame, "TOPLEFT", x, -112)
-        header[i]:SetSize(col.w, 18)
+        header[i]:SetSize(w, 18)
         header[i].text:SetText(col.title .. (((ns.db.settings.sort or "worth") == col.key and col.sort) and " v" or ""))
         header[i].col = col
         header[i]:Show()
         for _, r in ipairs(rows) do
             r.cells[i]:ClearAllPoints()
             r.cells[i]:SetPoint("LEFT", r, "LEFT", x - 12 + 4, 0)
-            r.cells[i]:SetWidth(col.w - 8)
+            r.cells[i]:SetWidth(w - 8)
         end
-        x = x + col.w
+        x = x + w
     end
     for i = #cols() + 1, #header do header[i]:Hide() end
 end
@@ -255,9 +289,10 @@ function ns.refresh()
     unsafeBox:SetShown(ns.db.settings.tab ~= "dungeons")
     unsafeBox:SetChecked(ns.db.settings.showUnsafe)
     layoutColumns()
-    scroll = math.max(0, math.min(scroll, #data - ROWS))
+    local shown = visibleRows()
+    scroll = math.max(0, math.min(scroll, #data - shown))
     for i, r in ipairs(rows) do
-        local row = data[i + scroll]
+        local row = i <= shown and data[i + scroll]
         if row then setRow(r, row) else r:Hide() end
     end
     if #data == 0 then
@@ -268,8 +303,16 @@ function ns.refresh()
     else
         emptyText:Hide()
     end
-    frame.footer:SetText(#data > 0 and ("%d %s, best first. Gold per hour counts coin and loot at auction house prices. Hover a row for details.")
+    frame.footer:SetText(#data > 0 and ("%d %s, best first. Expected = by your stats until you or players like you farm there. Hover a row for details; drag column edges to resize.")
         :format(#data, ns.db.settings.tab == "dungeons" and "dungeons" or "spots") or "")
+end
+
+-- setColWidth changes a column's width (nil puts it back) and lays the window out again.
+function ns.setColWidth(col, w)
+    ns.db.settings.colW = ns.db.settings.colW or {}
+    local key = ns.db.settings.tab .. ":" .. col.key
+    ns.db.settings.colW[key] = w and math.floor(math.max(MIN_COL, math.min(600, w)) + 0.5) or nil
+    if frame and frame:IsShown() then layoutColumns() end
 end
 
 local pending = false
@@ -315,7 +358,7 @@ local function build()
     local ok, f = pcall(CreateFrame, "Frame", "FarmForeverFrame", UIParent, "BasicFrameTemplateWithInset")
     if not ok then f = CreateFrame("Frame", "FarmForeverFrame", UIParent, "BackdropTemplate") end
     frame = f
-    f:SetSize(W, H)
+    f:SetSize(W, ns.db.settings.winH or H)
     f:SetPoint("CENTER")
     f:SetFrameStrata("HIGH")
     f:SetMovable(true)
@@ -393,13 +436,46 @@ local function build()
             end
         end)
         h:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        -- A grip on the right edge of each heading: drag it to resize the column, double-click
+        -- it to put the column back to its normal width.
+        local grip = CreateFrame("Button", nil, h)
+        grip:SetSize(10, 20)
+        grip:SetPoint("RIGHT", h, "RIGHT", 5, 0)
+        grip:SetFrameLevel(h:GetFrameLevel() + 2)
+        local line = grip:CreateTexture(nil, "ARTWORK")
+        line:SetColorTexture(1, 1, 1, 0.15)
+        line:SetSize(1, 14)
+        line:SetPoint("CENTER")
+        local glow = grip:CreateTexture(nil, "HIGHLIGHT")
+        glow:SetColorTexture(1, 0.82, 0, 0.5)
+        glow:SetSize(3, 18)
+        glow:SetPoint("CENTER")
+        grip:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:AddLine("Drag to resize this column. Double-click to reset it.", 1, 1, 1)
+            GameTooltip:Show()
+        end)
+        grip:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        grip:SetScript("OnMouseDown", function(self)
+            local col = h.col
+            local startX = GetCursorPosition() / UIParent:GetEffectiveScale()
+            local startW = ns.colWidth(col)
+            self:SetScript("OnUpdate", function()
+                local x = GetCursorPosition() / UIParent:GetEffectiveScale()
+                ns.setColWidth(col, startW + (x - startX))
+            end)
+        end)
+        grip:SetScript("OnMouseUp", function(self) self:SetScript("OnUpdate", nil) end)
+        grip:SetScript("OnDoubleClick", function() ns.setColWidth(h.col, nil) end)
+        h.grip = grip
         header[i] = h
     end
 
-    for i = 1, ROWS do
+    for i = 1, MAX_ROWS do
         local r = CreateFrame("Button", nil, f)
         r:SetSize(W - 24, ROW_H)
-        r:SetPoint("TOPLEFT", 12, -132 - (i - 1) * ROW_H)
+        r:SetPoint("TOPLEFT", 12, -TOP - (i - 1) * ROW_H)
+        r:Hide()
         local bg = r:CreateTexture(nil, "BACKGROUND")
         bg:SetAllPoints()
         bg:SetColorTexture(1, 1, 1, i % 2 == 0 and 0.04 or 0)
@@ -424,7 +500,7 @@ local function build()
     end
     f:EnableMouseWheel(true)
     f:SetScript("OnMouseWheel", function(_, delta)
-        scroll = math.max(0, math.min(scroll - delta * 3, #data - ROWS))
+        scroll = math.max(0, math.min(scroll - delta * 3, #data - visibleRows()))
         ns.refresh()
     end)
 
@@ -436,6 +512,25 @@ local function build()
     f.footer:SetPoint("BOTTOMLEFT", 14, 12)
     f.footer:SetWidth(W - 28)
     f.footer:SetJustifyH("LEFT")
+
+    -- Drag the corner to make the list taller or shorter.
+    if f.SetResizable then
+        f:SetResizable(true)
+        if f.SetResizeBounds then f:SetResizeBounds(600, TOP + BOTTOM + 3 * ROW_H, 4000, TOP + BOTTOM + MAX_ROWS * ROW_H) end
+        local corner = CreateFrame("Button", nil, f)
+        corner:SetSize(16, 16)
+        corner:SetPoint("BOTTOMRIGHT", -4, 4)
+        corner:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+        corner:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+        corner:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+        corner:SetScript("OnMouseDown", function() f:StartSizing("BOTTOM") end)
+        corner:SetScript("OnMouseUp", function()
+            f:StopMovingOrSizing()
+            ns.db.settings.winH = math.floor(f:GetHeight() + 0.5)
+            ns.refresh()
+        end)
+        f:SetScript("OnSizeChanged", function() ns.refreshSoon() end)
+    end
 
     f:SetScript("OnShow", function() ns.refresh() end)
     C_Timer.NewTicker(10, function() ns.refresh() end)

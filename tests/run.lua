@@ -594,6 +594,32 @@ test("Polestar: routes with its arrow, and trips count in the ranking", function
     Polestar, TomTom, UiMapPoint, C_Map.SetUserWaypoint, C_SuperTrack = nil, nil, nil, nil, nil
 end)
 
+test("columns resize, the window follows, and labels explain themselves", function()
+    local W, ns = fresh()
+    target(W, MOB, 30)
+    kill(W, "Creature-0-1-2-3-4280-0200", 15, 200)
+    ns.db.settings.tab = "spots"
+    SlashCmdList.FARMFOREVER("")
+    local f = FarmForeverFrame
+    local before = f:GetWidth()
+    -- What dragging the Mobs heading's edge 80 pixels to the right does.
+    local col = { key = "mobs", w = 150 }
+    ns.setColWidth(col, ns.colWidth(col) + 80)
+    check(ns.colWidth(col) == 230, "mobs column wider: " .. ns.colWidth(col))
+    check(f:GetWidth() == before + 80, "window grew with it: " .. f:GetWidth() .. " vs " .. before)
+    ns.setColWidth(col, 5)
+    check(ns.colWidth(col) == 36, "never narrower than a minimum")
+    ns.setColWidth(col, nil)
+    check(ns.colWidth(col) == 150 and f:GetWidth() == before, "double-click puts it back")
+    -- Widths are kept per tab.
+    ns.setColWidth(col, 300)
+    ns.db.settings.tab = "dungeons"
+    check(ns.colWidth({ key = "mobs", w = 150 }) == 150, "other tab keeps its own widths")
+    ns.db.settings.tab = "spots"
+    ns.refresh()
+    check(f.footer.text:match("Expected = by your stats"), "footer explains Expected: " .. tostring(f.footer.text))
+end)
+
 test("settings from an older version gain new options", function()
     package.loaded.wow = nil
     FarmForeverDB = { schema = 1, settings = { share = false } }

@@ -34,6 +34,8 @@ function strsplit(sep, s)
     end
     return unpack(out)
 end
+W.cursor = 0
+function GetCursorPosition() return W.cursor, 0 end
 function tinsert(t, v) table.insert(t, v) end
 function geterrorhandler() return function(e) error(e, 0) end end
 
@@ -53,6 +55,13 @@ local function stub()
         if k == "IsShown" then return function(s) return s.shown end end
         if k == "SetScript" then return function(s, name, fn) s.scripts[name] = fn end end
         if k == "SetText" then return function(s, t) s.text = t end end
+        if k == "SetSize" then return function(s, w, h) s.w, s.h = w, h end end
+        if k == "SetWidth" then return function(s, w) s.w = w end end
+        if k == "SetHeight" then return function(s, h) s.h = h end end
+        if k == "GetWidth" then return function(s) return rawget(s, "w") or 0 end end
+        if k == "GetHeight" then return function(s) return rawget(s, "h") or 0 end end
+        if k == "GetFrameLevel" then return function() return 1 end end
+        if k == "GetEffectiveScale" then return function() return 1 end end
         if k == "GetText" then return function(s) return s.text end end
         if k == "SetChecked" then return function(s, v) s.checked = v end end
         if k == "GetChecked" then return function(s) return s.checked end end
