@@ -367,19 +367,40 @@ end
 local reading = false
 
 -- readScan goes through the game's list of every auction, a few thousand a frame so the game
--- doesn't stutter, and keeps a price for every item.
+-- doesn't stutter, and keeps a price for every item. If anything goes wrong it stops there,
+-- once, rather than failing again every frame.
+local lastReadCount, lastReadAt = nil, 0
 local function readScan()
     if reading or not C_AuctionHouse or not C_AuctionHouse.GetNumReplicateItems then return end
     local total = ns.call(C_AuctionHouse.GetNumReplicateItems) or 0
     if total == 0 then return end
     reading = true
     local listings, i = {}, 0
+    local info = C_AuctionHouse.GetReplicateItemInfo
     local ticker
-    ticker = C_Timer.NewTicker(0, function()
+    local function finish()
+        local now, n = time(), 0
+        local watched = P.watched()
+        for id, l in pairs(listings) do
+            local p = P.marketPrice(l)
+            local supply = 0
+            for _, e in ipairs(l) do supply = supply + e[2] end
+            P.record(id, p, now, supply)
+            if watched[id] and p then P.history(id, math.floor(p + 0.5), supply, now) end
+            n = n + 1
+        end
+        local book = P.book()
+        book.scanned, book.items = now, n
+        lastReadCount, lastReadAt = total, now
+        ns.note("scanRead", n)
+        ns.print(("auction house read: prices for %d items."):format(n))
+        if ns.share and ns.share.pricesChanged then ns.share.pricesChanged() end
+        if ns.refreshSoon then ns.refreshSoon() end
+    end
+    local function step()
         local stop = math.min(total, i + 3000)
         for index = i, stop - 1 do
-            local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, id =
-                ns.call(C_AuctionHouse.GetReplicateItemInfo, index)
+            local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, id = info(index)
             if id and buyout and buyout > 0 and count and count > 0 then
                 local l = listings[id] or {}
                 listings[id] = l
@@ -389,23 +410,17 @@ local function readScan()
         i = stop
         if i >= total then
             ticker:Cancel()
-            local now, n = time(), 0
-            local watched = P.watched()
-            for id, l in pairs(listings) do
-                local p = P.marketPrice(l)
-                local supply = 0
-                for _, e in ipairs(l) do supply = supply + e[2] end
-                P.record(id, p, now, supply)
-                if watched[id] and p then P.history(id, math.floor(p + 0.5), supply, now) end
-                n = n + 1
-            end
-            local book = P.book()
-            book.scanned, book.items = now, n
-            ns.note("scanRead", n)
             reading = false
-            ns.print(("auction house read: prices for %d items."):format(n))
-            if ns.share and ns.share.pricesChanged then ns.share.pricesChanged() end
-            if ns.refreshSoon then ns.refreshSoon() end
+            finish()
+        end
+    end
+    ticker = C_Timer.NewTicker(0, function()
+        local ok, err = pcall(step)
+        if not ok then
+            ticker:Cancel()
+            reading = false
+            ns.note("scanFailed", tostring(err))
+            ns.print("couldn't read the auction house list: " .. tostring(err))
         end
     end)
 end
@@ -425,19 +440,31 @@ ns.on("AUCTION_HOUSE_SHOW", function()
     end
 end)
 
--- The game says the list changed many times over: as it arrives in parts, and again as the
--- details of each item load. So read it once it has gone quiet for a few seconds, and then not
--- again until a new list could exist (the game gives one at most every 15 minutes).
+-- The game says the list changed many times over: as it arrives in parts, and then once for
+-- every row whose item details it loads, hundreds of times a second for minutes after any
+-- addon's scan. So each of those costs next to nothing: one check runs at a time, every few
+-- seconds, and reads the list once its size has stopped changing. A list already read isn't
+-- read again until a new one could exist (the game gives one at most every 15 minutes).
 local SETTLE, READ_AGAIN = 3, 10 * 60
-local waiting = 0
+local checking = false
+local function check(seenCount)
+    local n = ns.call(C_AuctionHouse.GetNumReplicateItems) or 0
+    if n == 0 or reading or (n == lastReadCount and time() - lastReadAt < READ_AGAIN) then
+        checking = false
+        return
+    end
+    if n ~= seenCount then
+        -- still arriving: look again in a moment
+        C_Timer.After(SETTLE, function() check(n) end)
+        return
+    end
+    checking = false
+    readScan()
+end
 ns.on("REPLICATE_ITEM_LIST_UPDATE", function()
-    local book = P.book()
-    if reading or (book.scanned and time() - book.scanned < READ_AGAIN) then return end
-    waiting = waiting + 1
-    local mine = waiting
-    C_Timer.After(SETTLE, function()
-        if mine == waiting then readScan() end
-    end)
+    if checking or reading then return end
+    checking = true
+    C_Timer.After(SETTLE, function() check(-1) end)
 end)
 
 -- Searches at the auction house (yours, or another addon's) give the cheapest price of each

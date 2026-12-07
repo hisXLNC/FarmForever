@@ -268,7 +268,7 @@ test("prices: own scan, sharing and the vendor floor", function()
     end
     check(reads == 1, "read once, however often the game says the list changed: " .. reads)
     W.fire("REPLICATE_ITEM_LIST_UPDATE")
-    W.advance(5)
+    W.advance(8)
     for i = printed + 1, #W.printed do
         if W.printed[i]:match("auction house read") then reads = reads - 1 end
     end
@@ -290,6 +290,45 @@ test("prices: own scan, sharing and the vendor floor", function()
     check(ns.price(4306) == 150, "vendor only")
 end)
 
+test("prices: a flood of auction list events costs next to nothing and reads once", function()
+    local W, ns = fresh()
+    W.items[4306] = { name = "Silk Cloth", quality = 1, sell = 150 }
+    W.replicate = {}
+    for _ = 1, 20 do table.insert(W.replicate, { id = 4306, count = 20, buyout = 20 * 600 }) end
+    -- After any addon's scan the game says the list changed once for every item whose details
+    -- load: hundreds of times a second, for minutes.
+    local after, timers = C_Timer.After, 0
+    C_Timer.After = function(...) timers = timers + 1 return after(...) end
+    local printed = #W.printed
+    for _ = 1, 3000 do
+        W.fire("REPLICATE_ITEM_LIST_UPDATE")
+        W.advance(0.02)
+    end
+    C_Timer.After = after
+    local reads = 0
+    for i = printed + 1, #W.printed do
+        if W.printed[i]:match("auction house read") then reads = reads + 1 end
+    end
+    check(reads == 1, "read once while the events keep coming: " .. reads)
+    check(timers < 40, "one check at a time, not a timer per event: " .. timers)
+    check(ns.price(4306) == 570, "and the prices are read: " .. ns.price(4306))
+end)
+
+test("prices: a failing read stops once instead of failing every frame", function()
+    local W, ns = fresh()
+    W.replicate = { { id = 4306, count = 1, buyout = 100 } }
+    local info = C_AuctionHouse.GetReplicateItemInfo
+    local calls = 0
+    C_AuctionHouse.GetReplicateItemInfo = function() calls = calls + 1 error("boom") end
+    W.fire("REPLICATE_ITEM_LIST_UPDATE")
+    W.advance(30)
+    C_AuctionHouse.GetReplicateItemInfo = info
+    check(calls == 1, "tried once and stopped: " .. calls)
+    local said = false
+    for _, m in ipairs(W.printed) do if m:match("couldn't read the auction house list") then said = true end end
+    check(said, "and said so")
+end)
+
 test("prices: bind on pickup, quest items and slow sellers", function()
     local W, ns = fresh()
     local P = ns.prices
@@ -302,7 +341,7 @@ test("prices: bind on pickup, quest items and slow sellers", function()
     W.fire("AUCTION_HOUSE_SHOW")
     W.advance(2)
     W.fire("REPLICATE_ITEM_LIST_UPDATE")
-    W.advance(5)
+    W.advance(8)
     check(ns.price(100) == 500 and P.worth(100).why:match("binds when picked up"), "bind on pickup: vendor only")
     check(ns.price(103) == 0, "quest items are worth nothing")
     check(ns.price(102) == 95, "plenty for sale: full price less the cut: " .. ns.price(102))
@@ -900,7 +939,7 @@ test("farm spots list their main drops with auction house prices", function()
     W.fire("AUCTION_HOUSE_SHOW")
     W.advance(2)
     W.fire("REPLICATE_ITEM_LIST_UPDATE")
-    W.advance(5)
+    W.advance(8)
     text = ns._ui.dropsText(row())
     check(text:match("Silk Cloth") and text:match("|cffffffff8s|r"), "auction price (less the cut) in white: " .. text)
     check(ns._ui.dropsText({ main = {} }):match("coin only"), "coin-only spots say so")
@@ -927,7 +966,7 @@ test("/ff check reports what works", function()
     check(state("Reading the auction house") == "problem", "asked but nothing arrived is a problem")
     W.replicate = { { id = 4306, count = 5, buyout = 500 } }
     W.fire("REPLICATE_ITEM_LIST_UPDATE")
-    W.advance(5)
+    W.advance(8)
     check(state("Reading the auction house") == "OK", "read once the list arrives")
     check(state("Sharing channel") == "OK" and state("Sending") == "OK", "channel joined and hello sent")
     ns.share.decode("X-R", "M|4280|30|28|WARRIOR|1429|4|6|10|100|300|200|0|30|31|normal|1150|Mob")
