@@ -913,6 +913,20 @@ test("gathering: nodes counted, shared, ranked, and skill checked", function()
     rows = G.spots(ns.db, ns.char, s, ns.price, { showUnsafe = true })
     for _, row in ipairs(rows) do by[row.key] = row end
     check(by["1429:8:8"].status == "no" and by["1429:8:8"].why == "needs Herbalism 150", "says why: " .. tostring(by["1429:8:8"].why))
+    -- Without Herbalism at all, herb spots are hidden: your professions read in English, so it'd be there.
+    s.profs = { Mining = 43, Skinning = 141 }
+    by = {}
+    for _, row in ipairs(G.spots(ns.db, ns.char, s, ns.price, {})) do by[row.key] = row end
+    check(not by["1429:4:6"] and not by["1429:7:7"], "no Herbalism, no herb spots")
+    for _, row in ipairs(G.spots(ns.db, ns.char, s, ns.price, { showUnsafe = true })) do by[row.key] = row end
+    check(by["1429:7:7"] and by["1429:7:7"].status == "no" and by["1429:7:7"].why == "needs Herbalism (you don't have it)",
+        "shown when asked, with why: " .. tostring(by["1429:7:7"] and by["1429:7:7"].why))
+    -- A client in another language names them differently: then it's only a warning.
+    s.profs = { Bergbau = 43 }
+    by = {}
+    for _, row in ipairs(G.spots(ns.db, ns.char, s, ns.price, {})) do by[row.key] = row end
+    check(by["1429:7:7"] and by["1429:7:7"].status == "risky", "another language: risky, not hidden")
+    s.profs = { Herbalism = 60 }
     -- Respawns cap it: 2 nodes taking 30 minutes each give at most 4 an hour.
     ns.data.nodes[3] = { 1429, 9, 9, 0.95, 0.95, { 1617, 2, 1800 } }
     rows = G.spots(ns.db, ns.char, s, ns.price, {})
@@ -1265,6 +1279,9 @@ test("the version shows in the window and on the overlay", function()
     local title = FarmForeverFrame.TitleText and FarmForeverFrame.TitleText.text or FarmForeverFrame.titleText.text
     check(title:find("v" .. ns.VERSION, 1, true), "window title: " .. tostring(title))
     check(FarmForeverOverlay.title.text:find("v" .. ns.VERSION, 1, true), "overlay: " .. tostring(FarmForeverOverlay.title.text))
+    SlashCmdList.FARMFOREVER("settings")
+    local heading = FarmForeverSettings and FarmForeverSettings.titleText and FarmForeverSettings.titleText.text
+    check(heading and heading:find("v" .. ns.VERSION, 1, true), "settings heading: " .. tostring(heading))
     -- It's the installed .toc's version when the game says.
     package.loaded.wow = nil
     C_AddOns = { GetAddOnMetadata = function(addon, field) return addon == "FarmForever" and field == "Version" and "9.8.7" or nil end }
@@ -1273,6 +1290,23 @@ test("the version shows in the window and on the overlay", function()
     local ns2 = W2.load("FarmForever")
     C_AddOns = nil
     check(ns2.VERSION == "9.8.7", "from the .toc: " .. tostring(ns2.VERSION))
+end)
+
+test("your professions are read and shown", function()
+    local W, ns = fresh()
+    local profs = { { "Cooking", 14 }, { "Mining", 43 }, { "Skinning", 141 } }
+    GetProfessions = function() return 1, 2, nil, nil, 3 end
+    GetProfessionInfo = function(i) return profs[i][1], nil, profs[i][2] end
+    local s = ns.readStats()
+    GetProfessions, GetProfessionInfo = nil, nil
+    check(s.profs and s.profs.Mining == 43 and s.profs.Skinning == 141, "read from the game")
+    check(ns.profsText(s) == "Skinning 141, Mining 43, Cooking 14", "farming ones first: " .. tostring(ns.profsText(s)))
+    check(ns.profsText({}) == nil, "none read")
+    SlashCmdList.FARMFOREVER("")
+    check(FarmForeverFrame.line1.text:find("Skinning 141, Mining 43", 1, true), "in the window: " .. FarmForeverFrame.line1.text)
+    local you
+    for _, l in ipairs(ns.checkReport()) do if l.what == "Your character" then you = l.detail end end
+    check(you and you:find("professions: Skinning 141, Mining 43", 1, true), "in /ff check: " .. tostring(you))
 end)
 
 test("drop chances read well", function()

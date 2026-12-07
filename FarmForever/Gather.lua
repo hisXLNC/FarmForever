@@ -108,17 +108,28 @@ local function valueOf(r, price)
     return v
 end
 
+-- Professions as an English game client names them.
+local ENGLISH = { Alchemy = true, Blacksmithing = true, Cooking = true, Enchanting = true, Engineering = true,
+    ["First Aid"] = true, Fishing = true, Herbalism = true, Inscription = true, Jewelcrafting = true,
+    Leatherworking = true, Mining = true, Skinning = true, Tailoring = true }
+
 -- need says whether you have the skill a node needs: nil when you do, else what's missing and
--- whether it's certain (you have the profession, too low) or not (couldn't find it).
+-- whether it's certain or not.
 local function need(me, obj)
     local o = ns.data and ns.data.objects and ns.data.objects[obj]
     if not o or not o[2] then return end
     local prof, skill = o[2], o[3] or 0
     local have = me.profs and me.profs[prof]
     if have and have >= skill then return end
-    -- Certain when you have the profession but too little skill. Not finding it at all may
-    -- just be the game's language naming it differently, so that's only a warning.
-    return ("needs %s %d"):format(prof, skill), have ~= nil
+    if have then return ("needs %s %d"):format(prof, skill), true end
+    -- Not finding the profession at all is certain when your professions read in English, so
+    -- it would be there by that name. In another language it may just be named differently,
+    -- so then it's only a warning.
+    local english = false
+    for name in pairs(me.profs or {}) do
+        if ENGLISH[name] then english = true break end
+    end
+    return ("needs %s (you don't have it)"):format(prof), english
 end
 
 -- spots ranks gathering spots: rows like farm spots, with node names instead of mobs.

@@ -457,8 +457,10 @@ local function headline()
         local all, recent = ns.share.players()
         return line, "Prices: " .. ns.priceSource() .. ". " .. ("Data from %d other players (%d in the last day)."):format(all, recent)
     end
-    local who = ("Level %d %s%s"):format(s.level or 0, s.spec and (s.spec .. " ") or "", class)
-    local line = ("%s, item level %d. You should deal about %d damage a second (%s)."):format(who, s.ilvl or 0, dps, how)
+    local who = ("Level %d %s%s"):format(s.level or 0, (s.spec and s.spec ~= "") and (s.spec .. " ") or "", class)
+    local profs = ns.profsText(s)
+    local line = ("%s, item level %d%s. You should deal about %d damage a second (%s)."):format(who, s.ilvl or 0,
+        profs and (", " .. profs) or "", dps, how)
     if s.speedFrom and s.speed and math.abs(s.speed - 1) >= 0.02 then
         line = line .. (" |cffaaaaaa(%d%% of the stats formula, learned from %s)|r"):format(s.speed * 100 + 0.5, s.speedFrom)
     end

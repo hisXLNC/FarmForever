@@ -42,6 +42,23 @@ end
 
 -- chanceText writes a chance a kill (0.43 is "43%"): whole percents from 1%, and below that
 -- enough decimals that a rare drop doesn't show as 0%.
+-- profsText lists your professions with their skill, the ones that make money farming first
+-- (Skinning, Mining, Herbalism), e.g. "Skinning 141, Mining 43, Cooking 14". nil when none were read.
+local FARMING_PROFS = { Skinning = 1, Mining = 2, Herbalism = 3 }
+function ns.profsText(s)
+    local list = {}
+    for name, skill in pairs(s and s.profs or {}) do list[#list + 1] = { name = name, skill = skill } end
+    if #list == 0 then return end
+    table.sort(list, function(a, b)
+        local fa, fb = FARMING_PROFS[a.name] or 9, FARMING_PROFS[b.name] or 9
+        if fa ~= fb then return fa < fb end
+        return a.name < b.name
+    end)
+    local parts = {}
+    for _, p in ipairs(list) do parts[#parts + 1] = p.name .. " " .. tostring(p.skill) end
+    return table.concat(parts, ", ")
+end
+
 function ns.chanceText(per)
     local pct = (per or 0) * 100
     if pct >= 1 then return ("%d%%"):format(pct + 0.5) end

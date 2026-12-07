@@ -114,7 +114,8 @@ local function build()
 
     local title = body:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
     title:SetPoint("TOPLEFT", 16, -12)
-    title:SetText("FarmForever")
+    title:SetText("FarmForever |cffaaaaaav" .. ns.VERSION .. "|r")
+    panel.titleText = title
     note(body, "Finds where you make the most gold an hour, for your level, gear and spec. Version " .. ns.VERSION .. ".", 16, -42)
 
     local y = heading(body, "On screen", -72)
@@ -205,7 +206,7 @@ function ns.openSettings()
         f:SetScript("OnDragStart", f.StartMoving)
         f:SetScript("OnDragStop", f.StopMovingOrSizing)
         tinsert(UISpecialFrames, "FarmForeverSettingsWindow")
-        if f.TitleText then f.TitleText:SetText("FarmForever settings") end
+        if f.TitleText then f.TitleText:SetText("FarmForever settings (v" .. ns.VERSION .. ")") end
         panel:SetParent(f)
         panel:ClearAllPoints()
         panel:SetPoint("TOPLEFT", 6, -26)

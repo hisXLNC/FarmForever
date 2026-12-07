@@ -38,7 +38,8 @@ function ns.checkReport()
     end
     if s.class ~= "MAGE" and s.class ~= "PRIEST" and s.class ~= "WARLOCK" and not s.mhAvg then missing[#missing + 1] = "weapon damage" end
     add(#missing == 0 and OK or BAD, "Your character",
-        ("level %s %s, item level %s, spec %s%s"):format(tostring(s.level), tostring(s.class), tostring(s.ilvl), tostring(s.spec or "unknown"),
+        ("level %s %s, item level %s, spec %s, professions: %s%s"):format(tostring(s.level), tostring(s.class), tostring(s.ilvl),
+            (s.spec and s.spec ~= "") and s.spec or "unknown", ns.profsText(s) or "none read",
             #missing > 0 and (", can't read: " .. table.concat(missing, ", ")) or ""))
 
     local map = ns.whereAmI()
