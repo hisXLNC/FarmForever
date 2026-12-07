@@ -661,9 +661,13 @@ test("Polestar: routes with its arrow, and trips count in the ranking", function
     local guide = { { map = 1, x = 0.15, y = 0.15, area = "Next door", mobs = "Trolls", min = 30, max = 30, kind = "humanoid", drops = { [4306] = 0.5 } },
         { map = 2, x = 0.55, y = 0.55, area = "Far away", mobs = "Trolls", min = 30, max = 30, kind = "humanoid", drops = { [4306] = 0.55 } } }
     local rows = ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, { guide = guide })
-    check(rows[1].trip == nil, "while Polestar is busy, no trip time yet")
+    check(P.asked == 0, "ranking never waits on Polestar's planner")
+    check(rows[1].trip == nil, "until Polestar has planned the trips, no trip time")
     check(rows[1].guide.area == "Far away", "without trips, the richer spot is first")
-    W.advance(1) -- Polestar has an answer the next time
+    W.advance(0.6)
+    check(P.asked == 1, "one plan at a time, in the background (and Polestar was busy)")
+    W.advance(1.2) -- then both trips, half a second apart
+    check(P.asked == 3, "both planned: " .. P.asked)
     rows = ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, { guide = guide })
     local by = {}
     for _, r in ipairs(rows) do by[r.guide.area] = r end
@@ -745,6 +749,14 @@ test("farm spots for another level", function()
     SlashCmdList.FARMFOREVER("")
     ns.setViewLevel(50)
     check(FarmForeverFrame.line1.text:match("Showing level 50") and FarmForeverFrame.line1.text:match("you're 30"), "headline says so: " .. FarmForeverFrame.line1.text)
+    check(FarmForeverFrame.line1.text:match("aren't your stats as they are") and FarmForeverFrame.line1.text:match("x%d%.%d")
+        and FarmForeverFrame.line1.text:match("instead of your %d+"), "and says the figures are imagined, and how: " .. FarmForeverFrame.line1.text)
+    check(FarmForeverFrame.footer.text:match("IMAGINED at level 50"), "the footer says so too: " .. tostring(FarmForeverFrame.footer.text))
+    local row50 = ns.rank.spots(ns.db, ns.char, ns.viewStats(), ns.price, {})[1]
+    GameTooltip.lines = {}
+    ns._ui.spotTooltip(FarmForeverFrame, row50)
+    local said = table.concat(GameTooltip.lines, "\n")
+    check(said:match("Imagined: you at level 50") and said:match("Imagined at level 50, you'd kill one"), "and a spot's tooltip: " .. said)
     check(ns.viewStats().level == 50, "window shows 50")
     ns.setViewLevel(500)
     check(ns.viewStats().level == 60, "capped at 60")
@@ -1156,6 +1168,9 @@ test("the real game database loads and gives sensible spots", function()
     local took = os.clock() - t0
     check(#rows > 50, "lots of spots for level 30: " .. #rows)
     check(took < 1, "ranked in under a second: " .. took)
+    local asked = 0
+    ns.rank.spots(ns.db, ns.char, s, ns.price, { trip = function() asked = asked + 1 return 300 end })
+    check(asked >= 20 and asked <= 60, ("trips looked up only for the top of %d spots: %d"):format(#rows, asked))
     local fromData = 0
     for _, r in ipairs(rows) do
         if r.spawns then fromData = fromData + 1 end

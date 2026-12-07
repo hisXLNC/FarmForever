@@ -25,6 +25,21 @@ end
 
 local function maxLevel() return math.max(60, ns.stats().level or 1) end
 
+-- colTitle is a column's heading: the figures worked out from your stats say which level when
+-- the window shows another one, since they're for you imagined at it, not as you are.
+local function colTitle(col)
+    if viewLevel and col.titleAt then return col.titleAt:format(viewLevel) end
+    return col.title
+end
+
+-- Figures worked out for you imagined at another level are shown in this colour, marked
+-- "imagined", so they're never taken for your character as it is.
+local IMAGINED = "|cff66bbff"
+local function imaginedNote()
+    if not viewLevel then return end
+    return ("Imagined: you at level %d, geared as well for it as you are now for yours. Not your character as it is."):format(viewLevel)
+end
+
 -- setViewLevel shows farming for another level (nil goes back to your own).
 function ns.setViewLevel(level)
     local mine = ns.stats().level
@@ -40,10 +55,10 @@ local SPOT_COLS = {
     { key = "drops", title = "Main drops", w = 230, tip = "The items that make most of the money here, with what each sells for on the auction house now (from your scan, other players' scans, or another price addon you have loaded, whichever is newest). Grey prices are vendor prices: no auction house price is known yet, or the vendor pays more. Hover a row for drop chances and price trends." },
     { key = "worth", title = "Expected", w = 120, sort = true, tip = "The best guess of what you'll make an hour here, and what the list is ranked by.\n\nUntil someone has farmed here it's the same as 'By your stats' (marked 'stats'). Once you or players like you farm here, it moves towards what was actually made: the more time farmed, the more the real results count, and your own time counts double. The trip there is allowed for when Polestar can time it." },
     { key = "trip", title = "Trip", w = 60, tip = "How long it takes to get there from where you are, by Polestar's travel planner (flight paths and boats included). Needs Polestar." },
-    { key = "theory", title = "By your stats", w = 95, sort = true, tip = "Worked out from your character alone: how fast your level, gear and spec should kill these mobs, how much resting that needs, the time to loot and walk to the next one, and what they drop at today's prices. Never changes because of what anyone actually made." },
+    { key = "theory", title = "By your stats", titleAt = "By stats at %d", w = 95, sort = true, tip = "Worked out from your character alone: how fast your level, gear and spec should kill these mobs, how much resting that needs, the time to loot and walk to the next one, and what they drop at today's prices. Never changes because of what anyone actually made." },
     { key = "you", title = "You made", w = 80, sort = true, tip = "What you actually made an hour here, at about your current level." },
     { key = "players", title = "Players like you", w = 110, sort = true, tip = "What players of about your level and gear made an hour here (the middle of them)." },
-    { key = "status", title = "For you", w = 120, tip = "Whether you can farm here, judged against your character:\n\n|cff55dd55safe|r: the mobs are at most 1 level above you, not elites you can't handle, die in under a minute, and cost you less than 60% of your health each.\n|cffffaa33risky|r: 2 levels above you, or each kill costs most of your health, or players like you sometimes die there.\n|cffff5555can't|r: 3+ levels above you, elites, would likely kill you, take over a minute each, or players like you often die there (hidden unless you tick 'Show places you can't farm').\n\nHealth cost uses your health and armor against the mobs' level. Hover a row for the reason." },
+    { key = "status", title = "For you", titleAt = "At level %d", w = 120, tip = "Whether you can farm here, judged against your character (or, when you pick another level, against you imagined at it):\n\n|cff55dd55safe|r: the mobs are at most 1 level above you, not elites you can't handle, die in under a minute, and cost you less than 60% of your health each.\n|cffffaa33risky|r: 2 levels above you, or each kill costs most of your health, or players like you sometimes die there.\n|cffff5555can't|r: 3+ levels above you, elites, would likely kill you, take over a minute each, or players like you often die there (hidden unless you tick 'Show places you can't farm').\n\nHealth cost uses your health and armor against the mobs' level. Hover a row for the reason." },
 }
 local GATHER_COLS = {
     { key = "place", title = "Place", w = 190 },
@@ -195,12 +210,14 @@ end
 local function spotTooltip(owner, row)
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
     GameTooltip:AddLine(place(row))
+    local at = imaginedNote()
+    if at then GameTooltip:AddLine(at, 0.4, 0.73, 1, true) end
     if row.status ~= "ok" then
         GameTooltip:AddLine((row.status == "no" and "Farming here is ineffective: " or "Careful: ") .. (row.why or ""), 1, 0.4, 0.3, true)
     elseif row.mobs[1] then
         local m = row.mobs[1]
         local above = (m.info.max or 0) - (ns.viewStats().level or 0)
-        GameTooltip:AddLine(("Safe for you: %s, about %ds a kill, costing about %d%% of your health."):format(
+        GameTooltip:AddLine(((viewLevel and "Safe for imagined you at level " .. viewLevel or "Safe for you") .. ": %s, about %ds a kill, costing about %d%% of your health."):format(
             above > 0 and (above .. " level above you") or above == 0 and "your level" or (-above .. " levels below you"),
             m.th.ttk + 0.5, math.min(m.th.share, 9.99) * 100), 0.33, 0.87, 0.33, true)
     end
@@ -258,7 +275,7 @@ local function spotTooltip(owner, row)
         local kind = (info.cls and info.cls ~= "normal") and (" " .. info.cls) or ""
         GameTooltip:AddLine(" ")
         GameTooltip:AddDoubleLine(m.name .. " (level " .. lv .. kind .. ")", COLOR[m.status] .. (m.why or "fine") .. "|r", 1, 0.82, 0)
-        local speed = ("You should kill one in %ds"):format(m.th.ttk + 0.5)
+        local speed = ((viewLevel and "Imagined at level " .. viewLevel .. ", you'd kill one in %ds" or "You should kill one in %ds")):format(m.th.ttk + 0.5)
         if m.yourTTK then speed = speed .. (" (you took %ds)"):format(m.yourTTK + 0.5) end
         GameTooltip:AddLine(speed .. (", about %d an hour."):format(m.th.kph), 1, 1, 1)
         if m.th.share > 0.25 then
@@ -368,7 +385,9 @@ local function setRow(r, row)
             (row.minutes or row.playerMinutes) and (math.floor((row.minutes or row.playerMinutes) + 0.5) .. " min") or "",
             row.solo > 0 and "|cff55dd55done solo|r" or "" }
     else
-        texts = { place(row), mobsText(row), dropsText(row), "|cffffd100" .. gph(row.expected) .. "|r" .. ((row.you or row.players) and "" or " |cff888888stats|r"), trip(row.trip), gph(row.theory), gph(row.you),
+        local tag = (row.you or row.players) and "" or (viewLevel and (" " .. IMAGINED .. "imagined|r") or " |cff888888stats|r")
+        texts = { place(row), mobsText(row), dropsText(row), "|cffffd100" .. gph(row.expected) .. "|r" .. tag, trip(row.trip),
+            viewLevel and (IMAGINED .. gph(row.theory) .. "|r") or gph(row.theory), gph(row.you),
             row.players and (gph(row.players) .. " |cffaaaaaa(" .. row.playersN .. ")|r") or gph(nil),
             COLOR[row.status] .. (row.status == "ok" and "safe" or row.status == "risky" and "risky" or "can't") .. "|r"
                 .. (row.over and " |cffffaa33over-farmed|r" or (row.busy or 0) > 0 and " |cffffaa33busy|r" or "")
@@ -410,7 +429,7 @@ local function layoutColumns()
         header[i]:ClearAllPoints()
         header[i]:SetPoint("TOPLEFT", frame, "TOPLEFT", x, HEAD_Y)
         header[i]:SetSize(w, 18)
-        header[i].text:SetText(col.title .. (((ns.db.settings.sort or "worth") == col.key and col.sort) and " v" or ""))
+        header[i].text:SetText(colTitle(col) .. (((ns.db.settings.sort or "worth") == col.key and col.sort) and " v" or ""))
         header[i].col = col
         header[i]:Show()
         for _, r in ipairs(rows) do
@@ -428,8 +447,13 @@ local function headline()
     local dps, how = C.theoryDPS(s)
     local class = s.class and (s.class:sub(1, 1) .. s.class:sub(2):lower()) or ""
     if s.imagined then
-        local line = ("|cff66bbffShowing level %d|r (you're %d): imagining your %s%s geared as well for level %d as you are now, about %d damage a second (%s). Your own results are from when you were about that level.")
-            :format(s.level, s.realLevel, s.spec and (s.spec .. " ") or "", class, s.level, dps, how)
+        -- Not your stats as they are: your damage, health and armor scaled by how much tougher
+        -- that level's mobs are than yours, so a mob of that level dies as fast as one of yours.
+        local real = ns.readStats()
+        local nowDps = C.theoryDPS(real)
+        local times = (real.hp and s.hp and real.hp > 0) and s.hp / real.hp or (dps / math.max(nowDps, 1))
+        local line = ("|cff66bbffShowing level %d|r (you're %d). These figures aren't your stats as they are: they imagine your %s%s geared as well for level %d as you are now for %d, with your damage, health and armor x%.1f (as much as that level's mobs have more health). That's about %d damage a second (%s) instead of your %d. Your own results are from when you were about that level.")
+            :format(s.level, s.realLevel, s.spec and (s.spec .. " ") or "", class, s.level, s.realLevel, times, dps, how, nowDps)
         local all, recent = ns.share.players()
         return line, "Prices: " .. ns.priceSource() .. ". " .. ("Data from %d other players (%d in the last day)."):format(all, recent)
     end
@@ -456,6 +480,7 @@ end
 
 function ns.refresh()
     if not frame or not frame:IsShown() then return end
+    ns.refreshedAt = GetTime()
     local s = ns.viewStats()
     if levelBox and not levelBox:HasFocus() then levelBox:SetText(tostring(s.level or "")) end
     if mineButton then mineButton:SetShown(s.imagined and true or false) end
@@ -509,6 +534,9 @@ function ns.refresh()
         footer = ("%d %s, best first. Expected = by your stats until you or players like you farm there. Hover a row for details; drag column edges to resize.")
             :format(#data, ({ dungeons = "dungeons", gather = "gathering spots" })[tab()] or "spots")
     end
+    if viewLevel and (tab() == "spots" or tab() == "dungeons") then
+        footer = IMAGINED .. ("IMAGINED at level %d: blue figures are for you geared as well for that level as you are now, not your character as it is. Mine goes back to you.|r  "):format(viewLevel) .. footer
+    end
     frame.footer:SetText(footer)
 end
 
@@ -520,17 +548,20 @@ function ns.setColWidth(col, w)
     if frame and frame:IsShown() then layoutColumns() end
 end
 
+-- refreshSoon refreshes the list a moment after something changed, at most once every few
+-- seconds: ranking every spot is a lot of work for one frame.
 local pending = false
+local REFRESH_GAP = 3
 function ns.refreshSoon()
     if pending or not frame or not frame:IsShown() then return end
     pending = true
-    C_Timer.After(1, function()
+    C_Timer.After(math.max(1, REFRESH_GAP - (GetTime() - (ns.refreshedAt or 0))), function()
         pending = false
         ns.refresh()
     end)
 end
 
-ns._ui = { dropsText = dropsText } -- for tests
+ns._ui = { dropsText = dropsText, spotTooltip = spotTooltip } -- for tests
 
 -- Building the window ---------------------------------------------------------------------------
 
@@ -687,8 +718,11 @@ local function build()
         h:SetScript("OnEnter", function(self)
             if self.col.tip then
                 GameTooltip:SetOwner(self, "ANCHOR_TOP")
-                GameTooltip:AddLine(self.col.title)
+                GameTooltip:AddLine(colTitle(self.col))
                 GameTooltip:AddLine(self.col.tip, 1, 1, 1, true)
+                if viewLevel and self.col.titleAt then
+                    GameTooltip:AddLine(("Showing level %d: this is for you imagined at that level, geared as well for it as you are now for yours, not for your character as it is."):format(viewLevel), 0.4, 0.73, 1, true)
+                end
                 GameTooltip:AddLine("Click to sort by this.", 0.5, 0.8, 1)
                 GameTooltip:Show()
             end
@@ -793,7 +827,8 @@ local function build()
     end
 
     f:SetScript("OnShow", function() ns.refresh() end)
-    C_Timer.NewTicker(10, function() ns.refresh() end)
+    -- New loot, shares and trip times refresh it as they come (refreshSoon); this catches the rest.
+    C_Timer.NewTicker(30, function() ns.refresh() end)
 end
 
 function FarmForever_Toggle()

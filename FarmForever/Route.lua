@@ -10,7 +10,7 @@ local RT = {}
 ns.route = RT
 
 RT.OWNER = "FarmForever"
-RT.TRIP_TTL = 120     -- seconds a trip time is kept, while you stay in the same spot
+RT.TRIP_TTL = 300     -- seconds before a trip time is asked again
 
 -- polestar is Polestar's navigation API when a version this code knows is installed.
 function RT.polestar()
@@ -65,37 +65,57 @@ end
 
 -- Trip times ----------------------------------------------------------------------------------
 
-local trips, tripsFrom = {}, nil
-local retry = false
+-- Each trip Polestar works out is a whole route plan, up to 40 ms of a frame. So trips are
+-- never asked for while the list is being ranked: ranking only reads what's known and queues
+-- what isn't, and the queue is worked through in the background, one plan every half second.
+-- The list is refreshed once the queue is done. A trip stays known while you move about, and
+-- is asked again (keeping the old time meanwhile) after a while or once you've moved on.
+RT.PLAN_EVERY = 0.5   -- seconds between trip plans
+local trips = {}      -- key -> { sec (false: no way there), at, from }
+local queue, queued = {}, {}
+local answered = false
+
+local function here()
+    local pm, pcx, pcy = ns.whereAmI()
+    return pm and ns.spotKey(pm, pcx, pcy) or "?"
+end
 
 -- trip says how many seconds it takes to get from where you are to a place, by Polestar's
--- travel planner: nil without Polestar, or while it's still working it out (the list is
--- refreshed when it has the answer).
+-- travel planner: nil without Polestar, or until it has been worked out.
 function RT.trip(map, x, y)
     local api = RT.polestar()
     if not api or type(api.Estimate) ~= "function" then return end
-    local pm, pcx, pcy = ns.whereAmI()
-    local from = pm and ns.spotKey(pm, pcx, pcy) or "?"
-    if from ~= tripsFrom then trips, tripsFrom = {}, from end
     local key = map .. ":" .. math.floor(x * 1000) .. ":" .. math.floor(y * 1000)
     local t = trips[key]
-    local now = GetTime()
-    if t and now - t.at < RT.TRIP_TTL then return t.sec end
-    local ok, sec, why = pcall(api.Estimate, nil, nil, nil, map, x, y)
-    if ok and type(sec) == "number" and sec >= 0 then
-        trips[key] = { sec = sec, at = now }
-        return sec
+    if (not t or t.from ~= here() or GetTime() - t.at >= RT.TRIP_TTL) and not queued[key] then
+        queued[key] = true
+        queue[#queue + 1] = { key = key, map = map, x = x, y = y }
     end
-    if ok and why == "busy" and not retry then
-        -- Polestar only plans so much a frame: ask again in a moment.
-        retry = true
-        C_Timer.After(0.3, function()
-            retry = false
-            if ns.refreshSoon then ns.refreshSoon() end
-        end)
-    end
-    if t then return t.sec end
+    return t and t.sec or nil
 end
+
+-- planNext asks Polestar for the next trip in the queue.
+function RT.planNext()
+    local job = queue[1]
+    if not job then return end
+    local api = RT.polestar()
+    if not api or type(api.Estimate) ~= "function" then queue, queued = {}, {} return end
+    local ok, sec, why = pcall(api.Estimate, nil, nil, nil, job.map, job.x, job.y)
+    if ok and why == "busy" then return end -- Polestar's planning for this frame is spent: next time
+    table.remove(queue, 1)
+    queued[job.key] = nil
+    trips[job.key] = { sec = ok and type(sec) == "number" and sec >= 0 and sec or false, at = GetTime(), from = here() }
+    answered = true
+    if #queue == 0 and answered then
+        answered = false
+        if ns.refreshSoon then ns.refreshSoon() end
+    end
+end
+
+-- forgetTrips drops what's known and queued (for tests).
+function RT.forgetTrips() trips, queue, queued = {}, {}, {} end
+
+if C_Timer and C_Timer.NewTicker then C_Timer.NewTicker(RT.PLAN_EVERY, RT.planNext) end
 
 ns.on("ZONE_CHANGED", RT.arrived)
 ns.on("ZONE_CHANGED_INDOORS", RT.arrived)

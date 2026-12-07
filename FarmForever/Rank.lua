@@ -172,6 +172,7 @@ end
 
 R.BUSY_HOURS = 3
 R.SESSION = 3600 -- the list assumes you farm an hour once you get there
+R.TRIP_ROWS = 20 -- the top of the list that trip times are looked up for
 -- busyFactor: other players farming the same spot leave fewer mobs for you. Each one recently
 -- there takes a share off what you should make: a fifth with one, half with four or more.
 function R.busyFactor(n) return 1 / (1 + 0.25 * math.min(n or 0, 4)) end
@@ -429,13 +430,29 @@ function R.spots(db, char, me, price, opts)
     end
     -- The trip there, by Polestar's travel planner when it's installed, takes its share of an
     -- hour's farming: that's what the list is ranked by unless you pick a column.
+    -- A trip only ever lowers a spot, so trips are looked up best estimate first, and only until
+    -- TRIP_ROWS spots are worth more than the next one's estimate: nothing further down can
+    -- reach the top of the list then.
     local trip = opts.trip or (ns.route and ns.route.trip)
     for _, row in ipairs(rows) do
         local x, y = (row.cx + 0.5) / ns.GRID, (row.cy + 0.5) / ns.GRID
         if row.guide then x, y = row.guide.x, row.guide.y elseif row.mx then x, y = row.mx, row.my end
         row.x, row.y = x, y
-        row.trip = trip and trip(row.map, x, y) or nil
-        row.worth = row.expected and (row.trip and row.expected * R.SESSION / (R.SESSION + row.trip) or row.expected)
+        row.worth = row.expected
+    end
+    if trip then
+        local byEstimate = {}
+        for i, row in ipairs(rows) do byEstimate[i] = row end
+        table.sort(byEstimate, function(a, b) return (a.expected or 0) > (b.expected or 0) end)
+        local top = {} -- the best worths so far, best first, at most TRIP_ROWS
+        for i, row in ipairs(byEstimate) do
+            if i > R.TRIP_ROWS * 3 or (#top >= R.TRIP_ROWS and top[R.TRIP_ROWS] >= (row.expected or 0)) then break end
+            row.trip = trip(row.map, row.x, row.y)
+            row.worth = row.expected and (row.trip and row.expected * R.SESSION / (R.SESSION + row.trip) or row.expected)
+            top[#top + 1] = row.worth or 0
+            table.sort(top, function(a, b) return a > b end)
+            top[R.TRIP_ROWS + 1] = nil
+        end
     end
     local by = opts.sort or "worth"
     table.sort(rows, function(a, b)
