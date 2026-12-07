@@ -532,6 +532,68 @@ test("routing: TomTom's arrow and the map pin", function()
     UiMapPoint, C_Map.SetUserWaypoint = nil, nil
 end)
 
+-- A stand-in for Polestar's navigation API (Polestar.Nav.API, version 1).
+local function fakePolestar(trips)
+    local P = { navigated = {}, cancelled = 0, asked = 0, busyOnce = true }
+    Polestar = { Nav = { API = { version = 1,
+        Navigate = function(owner, map, x, y, title)
+            P.navigated[#P.navigated + 1] = { owner = owner, map = map, x = x, y = y, title = title }
+            return true
+        end,
+        Cancel = function(owner) if owner == "FarmForever" then P.cancelled = P.cancelled + 1 end return true end,
+        Estimate = function(fromMap, _, _, map, x, y)
+            P.asked = P.asked + 1
+            if fromMap ~= nil then return nil, "invalid" end
+            if P.busyOnce then P.busyOnce = false return nil, "busy" end
+            return trips[map] or 600
+        end,
+    } } }
+    return P
+end
+
+test("Polestar: routes with its arrow, and trips count in the ranking", function()
+    local W, ns = fresh()
+    local P = fakePolestar({ [1] = 60, [2] = 2400 })
+    local added = 0
+    TomTom = { AddWaypoint = function() added = added + 1 return added end }
+    local pinned, tracked
+    UiMapPoint = { CreateFromCoordinates = function(map, x, y) return { map, x, y } end }
+    C_Map.SetUserWaypoint = function(p) pinned = p end
+    C_SuperTrack = { SetSuperTrackedUserWaypoint = function() tracked = true end }
+    -- Two farms of the same kind: one next door, one a 40 minute trip away and a little richer.
+    W.items[4306] = { name = "Silk Cloth", quality = 1, sell = 400 }
+    local guide = { { map = 1, x = 0.15, y = 0.15, area = "Next door", mobs = "Trolls", min = 30, max = 30, kind = "humanoid", drops = { [4306] = 0.5 } },
+        { map = 2, x = 0.55, y = 0.55, area = "Far away", mobs = "Trolls", min = 30, max = 30, kind = "humanoid", drops = { [4306] = 0.55 } } }
+    local rows = ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, { guide = guide })
+    check(rows[1].trip == nil, "while Polestar is busy, no trip time yet")
+    check(rows[1].guide.area == "Far away", "without trips, the richer spot is first")
+    W.advance(1) -- Polestar has an answer the next time
+    rows = ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, { guide = guide })
+    local by = {}
+    for _, r in ipairs(rows) do by[r.guide.area] = r end
+    check(by["Next door"].trip == 60 and by["Far away"].trip == 2400, "trip times from Polestar")
+    check(rows[1].guide.area == "Next door", "with trips counted, next door wins: " .. rows[1].guide.area)
+    check(by["Far away"].expected > by["Next door"].expected, "though the far one makes more once you're there")
+    -- Trip times are kept a while: no new plan for the same place.
+    local asked = P.asked
+    ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, { guide = guide })
+    check(P.asked == asked, "trip times cached")
+    -- Clicking routes with Polestar's arrow, not TomTom's as well.
+    check(ns.routeTo(rows[1]) == "Polestar and your map", "routed by Polestar")
+    local nav = P.navigated[1]
+    check(nav and nav.owner == "FarmForever" and nav.map == 1 and nav.x == 0.15 and nav.title:match("Next door"), "Polestar told where")
+    check(added == 0, "no second arrow from TomTom")
+    check(pinned and not tracked, "map pin, without the game's own tracking competing")
+    -- Getting there lets go of the arrow.
+    W.where = { map = 1, x = 0.15, y = 0.15 }
+    W.advance(6)
+    check(P.cancelled == 1, "arrow let go on arrival")
+    -- A Polestar this code doesn't know is left alone.
+    Polestar.Nav.API.version = 2
+    check(ns.routeTo(rows[1]) == "TomTom and your map", "unknown Polestar version: TomTom instead")
+    Polestar, TomTom, UiMapPoint, C_Map.SetUserWaypoint, C_SuperTrack = nil, nil, nil, nil, nil
+end)
+
 test("settings from an older version gain new options", function()
     package.loaded.wow = nil
     FarmForeverDB = { schema = 1, settings = { share = false } }

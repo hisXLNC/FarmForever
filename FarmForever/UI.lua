@@ -4,14 +4,15 @@ local _, ns = ...
 local C = ns.calc
 
 local ROWS, ROW_H = 13, 22
-local W, H = 860, 470
+local W, H = 920, 470
 local frame, rows, header, scroll, tabs, unsafeBox, emptyText = nil, {}, {}, 0, {}, nil, nil
 local data = {}
 
 local SPOT_COLS = {
     { key = "place", title = "Place", w = 190 },
     { key = "mobs", title = "Mobs", w = 150 },
-    { key = "expected", title = "Estimate", w = 90, sort = true, tip = "What you can expect to make an hour here. It starts from what you should make, and moves towards what you and players like you actually made, the more time you spend farming here." },
+    { key = "worth", title = "Estimate", w = 90, sort = true, tip = "What you can expect to make an hour here. It starts from what you should make, and moves towards what you and players like you actually made, the more time you spend farming here. The list is ranked by this, less the trip there when Polestar can time it." },
+    { key = "trip", title = "Trip", w = 60, tip = "How long it takes to get there from where you are, by Polestar's travel planner (flight paths and boats included). Needs Polestar." },
     { key = "theory", title = "Should make", w = 90, sort = true, tip = "What you should make an hour, from how fast your level, gear and spec should kill these mobs, and what they drop at today's prices." },
     { key = "you", title = "You made", w = 80, sort = true, tip = "What you actually made an hour here, at about your current level." },
     { key = "players", title = "Players like you", w = 110, sort = true, tip = "What players of about your level and gear made an hour here (the middle of them)." },
@@ -28,9 +29,15 @@ local DUNGEON_COLS = {
 
 local COLOR = { ok = "|cff55dd55", risky = "|cffffaa33", no = "|cffff5555" }
 local function gph(v) return v and (C.money(v) .. "/h") or "|cff777777-|r" end
+local function trip(sec)
+    if not sec then return "|cff777777-|r" end
+    if sec < 60 then return "here" end
+    return math.floor(sec / 60 + 0.5) .. " min"
+end
 
 -- where gives a spot's map coordinates: the guide's exact ones, else the middle of the spot.
 local function where(row)
+    if row.x then return row.x, row.y end
     if row.guide then return row.guide.x, row.guide.y end
     local g = ns.GRID
     return (row.cx + 0.5) / g, (row.cy + 0.5) / g
@@ -152,7 +159,8 @@ local function spotTooltip(owner, row)
         end
     end
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine("Click to route there (a pin on your map, and TomTom's arrow if you have it).", 0.5, 0.8, 1, true)
+    if row.trip then GameTooltip:AddLine(("About %d minutes to get there, by Polestar's travel planner."):format(math.floor(row.trip / 60 + 0.5)), 0.8, 0.8, 0.8, true) end
+    GameTooltip:AddLine("Click to route there: Polestar's arrow if you have it, else TomTom's, and a pin on your map.", 0.5, 0.8, 1, true)
     GameTooltip:Show()
 end
 
@@ -180,7 +188,7 @@ local function setRow(r, row)
             (row.minutes or row.playerMinutes) and (math.floor((row.minutes or row.playerMinutes) + 0.5) .. " min") or "",
             row.solo > 0 and "|cff55dd55done solo|r" or "" }
     else
-        texts = { place(row), mobsText(row), "|cffffd100" .. gph(row.expected) .. "|r", gph(row.theory), gph(row.you),
+        texts = { place(row), mobsText(row), "|cffffd100" .. gph(row.expected) .. "|r", trip(row.trip), gph(row.theory), gph(row.you),
             row.players and (gph(row.players) .. " |cffaaaaaa(" .. row.playersN .. ")|r") or gph(nil),
             COLOR[row.status] .. (row.status == "ok" and "good" or row.status == "risky" and "risky" or "can't") .. "|r"
                 .. (row.over and " |cffffaa33over-farmed|r" or (row.busy or 0) > 0 and " |cffffaa33busy|r" or "") }
@@ -195,7 +203,7 @@ local function layoutColumns()
         header[i]:ClearAllPoints()
         header[i]:SetPoint("TOPLEFT", frame, "TOPLEFT", x, -112)
         header[i]:SetSize(col.w, 18)
-        header[i].text:SetText(col.title .. (((ns.db.settings.sort or "expected") == col.key and col.sort) and " v" or ""))
+        header[i].text:SetText(col.title .. (((ns.db.settings.sort or "worth") == col.key and col.sort) and " v" or ""))
         header[i].col = col
         header[i]:Show()
         for _, r in ipairs(rows) do
@@ -276,28 +284,17 @@ end
 
 -- Building the window ---------------------------------------------------------------------------
 
--- pin routes you to a spot: a pin on your map that the game tracks, and a TomTom waypoint with
--- its arrow when TomTom is installed (other routing addons that read TomTom waypoints follow it).
-local tomtomWaypoint
+-- pin routes you to a spot: Polestar's arrow when it's installed, else TomTom's, and a pin on
+-- your map (Route.lua).
 local function pin(row)
     local x, y = where(row)
-    local routed
-    if TomTom and TomTom.AddWaypoint then
-        if tomtomWaypoint and TomTom.RemoveWaypoint then pcall(TomTom.RemoveWaypoint, TomTom, tomtomWaypoint) end
-        local title = "FarmForever: " .. (row.guide and row.guide.area or (row.mobs[1] and row.mobs[1].name) or "farm spot")
-        local ok, uid = pcall(TomTom.AddWaypoint, TomTom, row.map, x, y,
-            { title = title, persistent = false, minimap = true, world = true, crazy = true, from = "FarmForever" })
-        if ok and uid then tomtomWaypoint, routed = uid, "TomTom" end
+    local title = row.guide and row.guide.area or (row.mobs[1] and row.mobs[1].name)
+    local by, pinned = ns.route.go(row.map, x, y, title, row.key)
+    local routed = by and (pinned and (by .. " and your map") or by) or (pinned and "your map")
+    if routed then
+        local t = row.trip and (" About %d minutes away."):format(math.floor(row.trip / 60 + 0.5)) or ""
+        ns.print("route to " .. place(row) .. " set on " .. routed .. "." .. t)
     end
-    if C_Map and C_Map.SetUserWaypoint and UiMapPoint then
-        local point = ns.call(UiMapPoint.CreateFromCoordinates, row.map, x, y)
-        if point then
-            ns.call(C_Map.SetUserWaypoint, point)
-            if C_SuperTrack then ns.call(C_SuperTrack.SetSuperTrackedUserWaypoint, true) end
-            routed = routed and (routed .. " and your map") or "your map"
-        end
-    end
-    if routed then ns.print("route to " .. place(row) .. " set on " .. routed .. ".") end
     return routed
 end
 ns.routeTo = pin

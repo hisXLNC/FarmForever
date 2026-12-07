@@ -40,6 +40,7 @@ function R.guideValue(g, mlvl, price)
 end
 
 R.BUSY_HOURS = 3
+R.SESSION = 3600 -- the list assumes you farm an hour once you get there
 -- busyFactor: other players farming the same spot leave fewer mobs for you. Each one recently
 -- there takes a share off what you should make: a fifth with one, half with four or more.
 function R.busyFactor(n) return 1 / (1 + 0.25 * math.min(n or 0, 4)) end
@@ -218,7 +219,17 @@ function R.spots(db, char, me, price, opts)
             if status ~= "no" or opts.showUnsafe then rows[#rows + 1] = row end
         end
     end
-    local by = opts.sort or "expected"
+    -- The trip there, by Polestar's travel planner when it's installed, takes its share of an
+    -- hour's farming: that's what the list is ranked by unless you pick a column.
+    local trip = opts.trip or (ns.route and ns.route.trip)
+    for _, row in ipairs(rows) do
+        local x, y = (row.cx + 0.5) / ns.GRID, (row.cy + 0.5) / ns.GRID
+        if row.guide then x, y = row.guide.x, row.guide.y end
+        row.x, row.y = x, y
+        row.trip = trip and trip(row.map, x, y) or nil
+        row.worth = row.expected and (row.trip and row.expected * R.SESSION / (R.SESSION + row.trip) or row.expected)
+    end
+    local by = opts.sort or "worth"
     table.sort(rows, function(a, b)
         if (a[by] ~= nil) ~= (b[by] ~= nil) then return a[by] ~= nil end
         if a[by] and a[by] ~= b[by] then return a[by] > b[by] end

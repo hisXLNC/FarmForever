@@ -41,7 +41,8 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
 
 - `/ff` opens the window, which has **Farm spots** and **Dungeons** tabs.
   - Hover a spot to see each mob's kill time and value per kill, and its best drops.
-  - Click a spot to route there: a pin on your map and, if you have [TomTom](https://www.curseforge.com/wow/addons/tomtom), its arrow.
+  - Click a spot to route there. With [Polestar](https://www.curseforge.com/wow/addons/polestar) installed, its arrow takes you around the terrain, by flight path and boat when that's quicker, and lets go when you arrive. Otherwise [TomTom](https://www.curseforge.com/wow/addons/tomtom)'s arrow points the way. Either way the spot gets a pin on your map.
+  - With Polestar, the **Trip** column says how long it takes to get there from where you are, and the list counts it: a spot a little richer but 40 minutes away doesn't beat a good one next door.
   - Hover a spot to see what to farm there, its main drops at your prices and how those prices moved this week.
   - Click a column heading to sort by it.
 - **The overlay** is a small panel you can drag anywhere. It shows:
@@ -73,6 +74,8 @@ It compares that with the mob's health (from targeting it), its level and whethe
 Until someone loots a mob, its value per kill is a guess from its level. The tooltip says when that's the case.
 
 **Guide spots** are worked out the same way as the others: how fast you should kill their mobs, and what they drop at your prices. The drop rates are rough typical ones until someone loots there. Skinning farms are ruled out if you don't have Skinning. A spot's place on the map is rough when the guides didn't give coordinates, and its tooltip says so.
+
+**Trips.** The list is ranked by the estimate over an hour's farming once you've counted the trip there. So with a 20 minute trip, a spot counts for three quarters of its estimate. Trip times come from Polestar's travel planner (`Polestar.Nav.API`), which counts flight paths, boats and your Hearthstone. Without Polestar, trips aren't counted.
 
 **Prices over time.** Each time FarmForever reads the auction house, it keeps that day's price and how many were for sale, for the last 14 days, for things mobs drop. That's how it tells a falling price or a glut from a normal day.
 
@@ -111,7 +114,7 @@ lua5.1 tests/run.lua
 - finding spots from nameplates, without killing anything
 - the estimate moving towards real results
 - guide spots, Skinning farms, falling prices and busy spots
-- routing with TomTom and the map pin
+- routing with Polestar, TomTom and the map pin, and trip times in the ranking
 - farming and looting
 - fights with several mobs
 - deaths and dungeon runs
