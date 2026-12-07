@@ -414,6 +414,7 @@ ns.on("CHAT_MSG_ADDON", function(prefix, text, _, sender)
     end
     if S.decode(sender, text) then
         ns.note("received")
+        ns.crowdChanged = true
         if ns.refreshSoon then ns.refreshSoon() end
     end
 end)

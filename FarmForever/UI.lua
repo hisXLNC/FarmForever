@@ -874,8 +874,13 @@ function ns.loaded()
         if ns.db.settings.overlay then ns.setOverlay(true) end
         if ns.db.settings.minimapButton then ns.setMinimapButton(true) end
     end)
+    -- Looked at only when other players' data has come in since, so it costs nothing otherwise.
     C_Timer.NewTicker(120, function()
-        if not ns.call(InCombatLockdown) then ns.announceFound() end
+        if ns.crowdChanged and ns.db.settings.announce and not ns.call(InCombatLockdown)
+            and time() - (ns.db.announcedAt or 0) >= 3600 then
+            ns.crowdChanged = false
+            ns.announceFound()
+        end
     end)
 end
 

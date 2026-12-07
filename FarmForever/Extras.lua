@@ -32,6 +32,7 @@ function X.importCode(code)
         if ns.share.decode(sender, (part:gsub("%^", "|"))) then n = n + 1 end
     end
     if n == 0 then return nil, "nothing in that code could be used" end
+    ns.crowdChanged = true
     if ns.refreshSoon then ns.refreshSoon() end
     return n, who
 end

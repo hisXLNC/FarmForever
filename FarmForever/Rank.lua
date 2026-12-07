@@ -183,6 +183,19 @@ function R.spots(db, char, me, price, opts)
 
     local now = opts.now or time()
     local trend = opts.trend or (ns.prices and ns.prices.trend)
+    -- Prices don't change during one ranking, so what each item and each mob is worth is
+    -- worked out once, not at every spot.
+    local rawPrice, prices, dataValues = price, {}, {}
+    price = function(id)
+        local p = prices[id]
+        if not p then p = rawPrice(id) prices[id] = p end
+        return p
+    end
+    local function dataValue(npc, dm)
+        local v = dataValues[npc]
+        if not v then v = { R.dataValue(dm, price, me) } dataValues[npc] = v end
+        return v[1], v[2]
+    end
     eachRecord(db, char, function(r, sender)
         local value = R.valueOf(r, price)
         local d = drops[r.npc] or { kills = 0, value = 0, items = {} }
@@ -255,7 +268,7 @@ function R.spots(db, char, me, price, opts)
                 local g = guideAt[s.key]
                 local prior, priorItems, priorKills = C.coinGuess(math.max(mlvl, 1)), nil, C.PRIOR_KILLS
                 if dm then
-                    prior, priorItems = R.dataValue(dm, price, me)
+                    prior, priorItems = dataValue(npc, dm)
                     priorKills = R.DATA_KILLS
                 elseif g and mlvl >= g.min - 2 and mlvl <= g.max + 2 then
                     prior, priorItems = R.guideValue(g, mlvl, price), g.drops

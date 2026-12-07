@@ -23,7 +23,7 @@ end
 
 -- ranked refreshes the spot list now and then; it's too much work to do every second.
 local function ranked()
-    if not rankCache or time() - rankedAt > 20 then
+    if not rankCache or time() - rankedAt > 60 then
         local opts = { overhead = ns.db.settings.overhead, showUnsafe = true }
         rankCache, rankedAt = ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, opts), time()
     end
