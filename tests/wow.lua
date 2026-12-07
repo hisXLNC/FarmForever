@@ -79,6 +79,7 @@ function CreateFrame(kind, name)
     return f
 end
 UIParent, UISpecialFrames = stub(), {}
+Minimap = stub()
 DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) table.insert(W.printed, m) end }
 GameTooltip = stub()
 GameTooltip.lines = {}

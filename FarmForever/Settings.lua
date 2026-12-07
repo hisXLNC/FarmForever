@@ -130,6 +130,10 @@ local function build()
     y = y - 30
     y = checkbox(body, y, "Suggest better spots in chat", "When you level up or change gear, say so if somewhere you can farm now pays clearly better.",
         "suggest")
+    y = checkbox(body, y, "Tell me about new spots players find", "When other players turn up a spot you can farm that beats your best, say so in chat (at most once an hour).",
+        "announce")
+    y = checkbox(body, y, "Show the minimap button", "Click it to open FarmForever, right-click for these settings, drag it around the minimap.",
+        "minimapButton", function(on) ns.setMinimapButton(on) end)
 
     y = heading(body, "Prices", y - 6)
     y = checkbox(body, y, "Read the auction house when I open it", "Takes about a minute in the background. If another addon already read it, FarmForever uses that.",
@@ -148,6 +152,10 @@ local function build()
         stats:SetText(("Data from %d players so far, %d of them in the last day."):format(all, recent))
     end
     y = y - 24
+    button(body, 24, y, "Copy my data as a code", 190, function() ns.showCode("export") end)
+    button(body, 224, y, "Add someone's code", 170, function() ns.showCode("import") end)
+    note(body, "For when the hidden channel doesn't work, or to swap data with friends on Discord.", 24, y - 28)
+    y = y - 56
 
     y = heading(body, "Your data", y - 6)
     button(body, 24, y, "Start a new session", 170, function() ns.resetSession() end)

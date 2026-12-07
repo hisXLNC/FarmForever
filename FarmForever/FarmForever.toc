@@ -23,4 +23,5 @@ Gather.lua
 Route.lua
 Overlay.lua
 Settings.lua
+Extras.lua
 UI.lua

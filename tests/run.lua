@@ -864,6 +864,35 @@ test("history keeps finished sessions", function()
     check(FarmForeverFrame:IsShown(), "gathering tab shows")
 end)
 
+test("share codes and the minimap button", function()
+    local W, ns = fresh()
+    local X = ns.extras
+    target(W, MOB, 30)
+    for i = 1, 5 do
+        kill(W, "Creature-0-1-2-3-4280-08" .. i, 15, 200)
+        W.advance(12)
+    end
+    local code = X.exportCode()
+    check(code:match("^FarmForever1:Farmer%-TestRealm:M%^4280%^30%^"), "code starts with who and a record: " .. code:sub(1, 60))
+    check(not code:find("|", 1, true), "no | in the code")
+    check(X.importCode(code) == nil, "your own code is refused")
+    check(select(2, X.importCode("hello")):match("isn't a FarmForever code"), "rubbish refused")
+    -- A friend's code: same data under another name.
+    local friend = code:gsub("^FarmForever1:Farmer%-TestRealm:", "FarmForever1:Friend-OtherRealm:")
+    local n, who = X.importCode("  " .. friend .. "\n")
+    check(n and n >= 1 and who == "Friend-OtherRealm", "friend's code added: " .. tostring(n))
+    check(ns.db.crowd["Friend-OtherRealm (code)"] and next(ns.db.crowd["Friend-OtherRealm (code)"].recs), "kept apart as from a code")
+    SlashCmdList.FARMFOREVER("export")
+    check(FarmForeverCode:IsShown() and FarmForeverCode.box.text == X.exportCode(), "export window shows the code")
+    SlashCmdList.FARMFOREVER("import")
+    FarmForeverCode.box.text = "nonsense"
+    FarmForeverCode.go.scripts.OnClick()
+    check(FarmForeverCode:IsShown() and FarmForeverCode.hint.text:match("isn't a FarmForever code"), "bad paste explained")
+    check(FarmForeverMinimapButton and FarmForeverMinimapButton:IsShown(), "minimap button shown")
+    SlashCmdList.FARMFOREVER("minimap")
+    check(not FarmForeverMinimapButton:IsShown() and ns.db.settings.minimapButton == false, "minimap button hidden")
+end)
+
 test("settings from an older version gain new options", function()
     package.loaded.wow = nil
     FarmForeverDB = { schema = 1, settings = { share = false } }
