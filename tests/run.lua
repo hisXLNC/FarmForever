@@ -1258,6 +1258,23 @@ test("a death or two doesn't rule a spot out", function()
     check(C.safety(s, { cls = "normal" }, 30, th, 3 / 100, 3) == "risky", "three deaths in 100 kills: risky")
 end)
 
+test("the version shows in the window and on the overlay", function()
+    local W, ns = fresh()
+    SlashCmdList.FARMFOREVER("")
+    ns.setOverlay(true)
+    local title = FarmForeverFrame.TitleText and FarmForeverFrame.TitleText.text or FarmForeverFrame.titleText.text
+    check(title:find("v" .. ns.VERSION, 1, true), "window title: " .. tostring(title))
+    check(FarmForeverOverlay.title.text:find("v" .. ns.VERSION, 1, true), "overlay: " .. tostring(FarmForeverOverlay.title.text))
+    -- It's the installed .toc's version when the game says.
+    package.loaded.wow = nil
+    C_AddOns = { GetAddOnMetadata = function(addon, field) return addon == "FarmForever" and field == "Version" and "9.8.7" or nil end }
+    local W2 = require("wow")
+    W2.warrior()
+    local ns2 = W2.load("FarmForever")
+    C_AddOns = nil
+    check(ns2.VERSION == "9.8.7", "from the .toc: " .. tostring(ns2.VERSION))
+end)
+
 test("drop chances read well", function()
     local _, ns = fresh()
     check(ns.chanceText(0.8) == "80%" and ns.chanceText(0.004) == "0.4%" and ns.chanceText(0.0004) == "0.04%", "percent with sensible digits")

@@ -3,7 +3,13 @@
 
 local ADDON, ns = ...
 
-ns.VERSION = "0.1.0"
+ns.VERSION = "0.4.1-dev"
+-- The version in FarmForever.toc, so a copy installed from the source says what it is too.
+do
+    local meta = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+    local ok, v = pcall(meta or error, ADDON, "Version")
+    if ok and type(v) == "string" and v:match("%d") then ns.VERSION = v end
+end
 ns.PREFIX = "FarmFvr1"           -- addon message prefix (at most 16 characters)
 ns.CHANNEL = "FarmForeverNet"    -- hidden channel the addon's users share data over
 ns.GRID = 10                     -- each map is split into GRID x GRID farm spots

@@ -606,7 +606,15 @@ local function build()
     f:SetScript("OnDragStop", f.StopMovingOrSizing)
     f:SetClampedToScreen(true)
     tinsert(UISpecialFrames, "FarmForeverFrame") -- Escape closes it
-    if f.TitleText then f.TitleText:SetText("FarmForever") end
+    local titleText = "FarmForever |cffaaaaaav" .. ns.VERSION .. "|r"
+    if f.TitleText then
+        f.TitleText:SetText(titleText)
+    else
+        local t = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        t:SetPoint("TOP", 0, -12)
+        t:SetText(titleText)
+        f.titleText = t
+    end
     if f.SetBackdrop and not f.TitleText then
         f:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background", edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
             tile = true, tileSize = 32, edgeSize = 32, insets = { left = 8, right = 8, top = 8, bottom = 8 } })
