@@ -434,10 +434,11 @@ test("window, overlay and settings open and fill in", function()
     check(FarmForeverFrame:IsShown(), "dungeons tab opens")
     check(FarmForeverOverlay and FarmForeverOverlay:IsShown(), "overlay shows")
     local lines = ns.overlayLines()
-    check(lines[1]:match("/h"), "overlay shows gold per hour: " .. lines[1])
-    check(lines[2]:match("5 kills, %d+s each") and lines[2]:match("should be"), "overlay compares kill speed: " .. tostring(lines[2]))
-    check(lines[3] and lines[3]:match("^Here: estimate .+/h, you .*[+-]%d+%%"), "overlay compares you with the estimate: " .. tostring(lines[3]))
-    check(lines[4] and lines[4]:match("should %d"), "overlay shows what the estimate is made of: " .. tostring(lines[4]))
+    check(lines[1]:match("^Gained .*~") and lines[1]:match("/h"), "overlay shows what you gained and gold per hour: " .. lines[1])
+    check(lines[2]:match("coin .+ %+ items ~"), "overlay splits coin and items: " .. tostring(lines[2]))
+    check(lines[3]:match("5 kills, %d+s each") and lines[3]:match("should be"), "overlay compares kill speed: " .. tostring(lines[3]))
+    check(lines[4] and lines[4]:match("^Here: estimate .+/h, you .*[+-]%d+%%"), "overlay compares you with the estimate: " .. tostring(lines[4]))
+    check(lines[5] and lines[5]:match("should %d"), "overlay shows what the estimate is made of: " .. tostring(lines[5]))
     SlashCmdList.FARMFOREVER("overlay")
     check(not FarmForeverOverlay:IsShown() and ns.db.settings.overlay == false, "overlay hides")
     SlashCmdList.FARMFOREVER("settings")
@@ -446,6 +447,27 @@ test("window, overlay and settings open and fill in", function()
     check(ns.session() == nil and ns.char.lastSession, "session ends after 5 quiet minutes")
     check(ns.overlayLines()[1]:match("start a session"), "overlay says how to start")
     SlashCmdList.FARMFOREVER("help")
+end)
+
+test("overlay shows what you gained from coin and items, and today's total", function()
+    local W, ns = fresh()
+    local C = ns.calc
+    ns.price = function(id) return id == 2318 and 150 or 0 end
+    -- A finished session from earlier today, worth 5g.
+    ns.char.history = { { start = time() - 3600, sec = 1200, kills = 20, value = 50000, items = {}, coin = 50000 } }
+    local l = ns.overlayLines()
+    check(l[1]:match("start a session") and l[2] and l[2]:match("Gained today .*~5g"), "today's total without a session: " .. tostring(l[2]))
+    ns.char.session = { start = time() - 600, last = time(), kills = 4, combat = 40, coin = 1234,
+        items = { [2318] = 10 }, mobs = {} }
+    l = ns.overlayLines()
+    -- 12s 34c coin + 10 x 1s 50c items = 27s 34c
+    check(l[1]:match("^Gained .*~" .. C.money(2734)) and l[1]:match("in 10m 00s"), "session total: " .. l[1])
+    check(l[2]:match("coin " .. C.money(1234) .. " %+ items ~" .. C.money(1500)), "coin and items apart: " .. l[2])
+    check(l[2]:match("today ~" .. C.money(52734)), "and today's total: " .. l[2])
+    -- Yesterday's sessions don't count toward today.
+    ns.char.history[1].start = time() - 2 * 86400
+    l = ns.overlayLines()
+    check(not l[2]:match("today"), "only today's sessions count: " .. l[2])
 end)
 
 test("spots are found and estimated without killing or looting", function()

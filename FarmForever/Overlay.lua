@@ -1,4 +1,5 @@
--- Overlay: a small panel on screen while you farm. It shows this session's gold per hour,
+-- Overlay: a small panel on screen while you farm. It shows what this session's loot is worth
+-- (coin and items, and today's total) and its gold per hour,
 -- how fast you're killing compared with how fast you should, how this spot compares, a better
 -- spot nearby when there is one, and the mats that drop where you are with their prices. Drag it to move it; right-click it for options.
 
@@ -9,10 +10,20 @@ local o
 local rankCache, rankedAt = nil, 0
 local GOOD, WARN, BAD, DIM = "|cff55dd55", "|cffffaa33", "|cffff5555", "|cff999999"
 
+-- sessionValue is what a session's loot is worth: the coin, plus the items at today's prices.
 local function sessionValue(s)
-    local v = s.coin
-    for id, q in pairs(s.items) do v = v + q * ns.price(id) end
-    return v
+    local items = 0
+    for id, q in pairs(s.items) do items = items + q * ns.price(id) end
+    return s.coin + items, s.coin, items
+end
+
+-- gainedToday adds up the finished sessions that started today, and the one going on now.
+local function gainedToday(s)
+    local today, total = date("%Y%m%d", time()), s and sessionValue(s) or 0
+    for _, h in ipairs(ns.char.history or {}) do
+        if h.start and date("%Y%m%d", h.start) == today then total = total + (h.value or 0) end
+    end
+    return total
 end
 
 local function duration(sec)
@@ -141,10 +152,15 @@ function ns.overlayLines()
     local s = ns.session()
     local rate
     if s then
-        local value = sessionValue(s)
+        local value, coin, items = sessionValue(s)
         local elapsed = math.max(60, time() - s.start)
         rate = value / elapsed * 3600
-        lines[#lines + 1] = ("%s%s/h|r  %s in %s"):format(GOOD, C.money(rate), C.money(value), duration(elapsed))
+        -- Items are worth what they'd sell for now, so the total is approximate (~).
+        lines[#lines + 1] = ("Gained %s~%s|r in %s, %s%s/h|r"):format(GOOD, C.money(value), duration(elapsed), GOOD, C.money(rate))
+        local parts = DIM .. "coin " .. C.money(coin) .. " + items ~" .. C.money(items)
+        local today = gainedToday(s)
+        if today > value + 0.5 then parts = parts .. ", today ~" .. C.money(today) end
+        lines[#lines + 1] = parts .. "|r"
         local ttk = s.kills > 0 and s.combat / s.kills
         local should = here and here.mobs[1] and here.mobs[1].th.ttk
         local speed = ("%d kills"):format(s.kills)
@@ -158,6 +174,8 @@ function ns.overlayLines()
         lines[#lines + 1] = speed
     else
         lines[#lines + 1] = DIM .. "Kill and loot something to start a session.|r"
+        local today = gainedToday(nil)
+        if today > 0 then lines[#lines + 1] = ("Gained today %s~%s|r"):format(GOOD, C.money(today)) end
     end
     if here then
         -- Your actual against the estimate for this spot.
@@ -248,7 +266,7 @@ local function update()
         right:SetText(right.text or "")
         right:SetShown(right.text ~= nil)
     end
-    o:SetHeight(24 + #lines * 15)
+    o:SetHeight(24 + math.min(#lines, #o.lines) * 15)
 end
 
 local function menu()
