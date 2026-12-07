@@ -1213,6 +1213,36 @@ test("drop chances counted on WoW: Forever blend into the loot tables", function
     W.advance(1)
 end)
 
+test("your own messages coming back aren't another player's", function()
+    local W, ns = fresh()
+    local msg = "M|4281|30|28|WARRIOR|1429|4|6|10|100|300|200|0|30|31|normal|1150|Mob"
+    for _, name in ipairs({ "Farmer-TestRealm", "Farmer TestRealm", "Farmer" }) do
+        W.fire("CHAT_MSG_ADDON", ns.PREFIX, msg, "CHANNEL", name)
+    end
+    check(next(ns.db.crowd) == nil, "however the game writes your name: " .. tostring(next(ns.db.crowd)))
+    W.fire("CHAT_MSG_ADDON", ns.PREFIX, msg, "CHANNEL", "Farmerson-TestRealm")
+    check(ns.db.crowd["Farmerson-TestRealm"], "a player with a longer name still counts")
+    -- A copy kept by an older version goes when the addon loads.
+    package.loaded.wow = nil
+    FarmForeverDB.crowd["Farmer TestRealm-"] = { t = time(), recs = {} }
+    local W2 = require("wow")
+    W2.warrior()
+    local ns2 = W2.load("FarmForever")
+    check(ns2.db.crowd["Farmer TestRealm-"] == nil and ns2.db.crowd["Farmerson-TestRealm"], "an old copy is cleared")
+end)
+
+test("a death or two doesn't rule a spot out", function()
+    local _, ns = fresh()
+    local C = ns.calc
+    local s = ns.stats()
+    local th = C.theory(s, { cls = "normal" }, 30, 100)
+    check(C.safety(s, { cls = "normal" }, 30, th, 1 / 16, 1) == "ok", "one death in 16 kills: bad luck")
+    local status, why = C.safety(s, { cls = "normal" }, 30, th, 2 / 32, 2)
+    check(status == "risky", "two deaths: risky, not ruled out: " .. tostring(status) .. " " .. tostring(why))
+    check(C.safety(s, { cls = "normal" }, 30, th, 4 / 40, 4) == "no", "four deaths in 40 kills: ruled out")
+    check(C.safety(s, { cls = "normal" }, 30, th, 3 / 100, 3) == "risky", "three deaths in 100 kills: risky")
+end)
+
 test("drop chances read well", function()
     local _, ns = fresh()
     check(ns.chanceText(0.8) == "80%" and ns.chanceText(0.004) == "0.4%" and ns.chanceText(0.0004) == "0.04%", "percent with sensible digits")

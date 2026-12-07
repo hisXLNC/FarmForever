@@ -173,7 +173,7 @@ function ns.overlayLines()
         if here.you then parts[#parts + 1] = "you before " .. C.money(here.you) end
         lines[#lines + 1] = DIM .. table.concat(parts, ", ") .. " (per hour)|r"
         if here.status ~= "ok" then
-            lines[#lines + 1] = (here.status == "no" and BAD .. "Can't farm here: " or WARN .. "Careful: ") .. (here.why or "") .. "|r"
+            lines[#lines + 1] = (here.status == "no" and BAD .. "Farming here is ineffective: " or WARN .. "Careful: ") .. (here.why or "") .. "|r"
         end
     end
     -- A better place you can farm, if one makes at least a fifth more.

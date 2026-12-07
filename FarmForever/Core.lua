@@ -78,10 +78,23 @@ function ns.initDB()
     })
     ns.db = FarmForeverDB
     local name, realm = ns.call(UnitFullName, "player")
-    ns.me = (name or ns.call(UnitName, "player") or "?") .. "-" .. (realm or ns.call(GetNormalizedRealmName) or ns.call(GetRealmName) or "?")
+    ns.myName = name or ns.call(UnitName, "player") or "?"
+    ns.me = ns.myName .. "-" .. (realm or ns.call(GetNormalizedRealmName) or ns.call(GetRealmName) or "?")
     ns.char = defaults(ns.db.chars[ns.me] or {}, { kills = {}, runs = {}, stats = {}, sharedAt = 0 })
     ns.db.chars[ns.me] = ns.char
+    -- Your own messages that came back to you aren't another player's.
+    for sender in pairs(ns.db.crowd) do
+        if ns.isMe(sender) then ns.db.crowd[sender] = nil end
+    end
     ns.forgetOldCrowd()
+end
+
+-- isMe says whether a message's sender is you. The game can write your name "Name-Realm",
+-- "Name Realm" (as WoW: Forever does) or just "Name", so only the letters are compared.
+local function squash(s) return (tostring(s or ""):lower():gsub("[%s%-'%.]", "")) end
+function ns.isMe(sender)
+    local s = squash(sender)
+    return s ~= "" and (s == squash(ns.me) or s == squash(ns.myName))
 end
 
 -- Data from other players is kept for 45 days, and from at most 2000 players.

@@ -196,7 +196,7 @@ local function spotTooltip(owner, row)
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
     GameTooltip:AddLine(place(row))
     if row.status ~= "ok" then
-        GameTooltip:AddLine((row.status == "no" and "You can't farm here: " or "Careful: ") .. (row.why or ""), 1, 0.4, 0.3, true)
+        GameTooltip:AddLine((row.status == "no" and "Farming here is ineffective: " or "Careful: ") .. (row.why or ""), 1, 0.4, 0.3, true)
     elseif row.mobs[1] then
         local m = row.mobs[1]
         local above = (m.info.max or 0) - (ns.viewStats().level or 0)

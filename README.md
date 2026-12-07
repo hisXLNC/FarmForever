@@ -25,16 +25,18 @@ You don't have to kill or loot anything to get an estimate. Spots come from four
 
 The list is always ranked at your auction house prices. When a spot's main drop gets cheaper, the spot drops down the list. It's marked **over-farmed** when that drop's price has fallen 15% or more in a week, or half as much again is for sale. A spot is marked **busy** when other FarmForever players have farmed there in the last 3 hours, and its estimate is lowered, since there are fewer mobs to go round.
 
-A spot is *safe* when its mobs are at most 1 level above you, aren't elites you can't handle, die in under a minute, and cost you less than 60% of your health a kill (worked out from your health and armor against the mobs' level). Spots are hidden (*can't*) if you can't farm them:
+A spot is *safe* when its mobs are at most 1 level above you, aren't elites you can't handle, die in under a minute, and cost you less than 60% of your health a kill (worked out from your health and armor against the mobs' level). Spots are hidden, and the overlay says farming there is ineffective, when:
 - the mobs are 3 or more levels above you
 - the mobs are elites you can't solo
 - the mobs would take more health than you have
 - the mobs take over a minute to kill
-- players like you keep dying there
+- players like you keep dying there: more than one death in 20 kills, and at least 3 deaths, since one or two can be bad luck
 
 What you really do counts for more than these rules: mobs you keep killing without dying are *risky* after 5 kills and *safe* after 20, elite or not.
 
-A spot is marked *risky* instead of hidden when the mobs are 2 levels above you, a kill costs most of your health, or players like you sometimes die there.
+A spot is marked *risky* instead of hidden when the mobs are 2 levels above you, a kill costs most of your health, or players like you sometimes die there (at least 2 deaths).
+
+Your own messages never count as another player's, however the game writes your name on them.
 
 ## Install
 

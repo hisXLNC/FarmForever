@@ -134,8 +134,15 @@ local ORDER = { ok = 1, risky = 2, no = 3 }
 C.ORDER = ORDER
 
 -- safety says whether this character can farm a mob: "ok", "risky" or "no", and why.
--- deathsPerKill comes from you and players like you who farmed it, when there is enough of it.
-function C.safety(s, info, mlvl, th, deathsPerKill)
+-- deathsPerKill comes from you and players like you who farmed it, when there is enough of it;
+-- deaths is how many deaths that is. One or two deaths can be bad luck (a pull gone wrong, a
+-- wandering elite), so it takes 2 to make a spot risky and 3 to rule it out.
+C.DEATHS_RISKY, C.DEATHS_NO = 2, 3
+function C.safety(s, info, mlvl, th, deathsPerKill, deaths)
+    if deathsPerKill and (deaths or math.huge) < C.DEATHS_RISKY then deathsPerKill = nil end
+    if deathsPerKill and deathsPerKill > 0.05 and (deaths or math.huge) < C.DEATHS_NO then
+        deathsPerKill = math.min(deathsPerKill, 0.05) -- enough to be risky, not to rule it out
+    end
     local plvl = s.level or mlvl
     local cls = info and info.cls or "normal"
     if cls == "worldboss" or mlvl < 0 then return "no", "a boss" end

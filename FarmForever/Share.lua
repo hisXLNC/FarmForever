@@ -402,8 +402,9 @@ ns.on("CHAT_MSG_ADDON", function(prefix, text, _, sender)
     if ns.known(prefix) ~= ns.PREFIX or not ns.db.settings.share then return end
     text, sender = ns.known(text), ns.known(sender)
     if not text or not sender then return end
+    if ns.isMe(sender) then return end
     if not sender:find("-", 1, true) then sender = sender .. "-" .. (ns.call(GetNormalizedRealmName) or "") end
-    if sender == ns.me then return end
+    if ns.isMe(sender) then return end
     if text:sub(1, 2) == "H|" then
         -- Someone new: send them what you have, after a short random wait so not everyone answers at once.
         if time() - lastFull > 600 then

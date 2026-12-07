@@ -335,7 +335,7 @@ function R.spots(db, char, me, price, opts)
                 local valuePerKill = (d.value + prior * priorKills) / (d.kills + priorKills)
                 local th = C.theory(me, info, math.max(mlvl, 1), valuePerKill, overhead)
                 local deathsPerKill = m.simKills >= 20 and m.deaths / m.simKills or nil
-                local status, why = C.safety(me, info, mlvl, th, deathsPerKill)
+                local status, why = C.safety(me, info, mlvl, th, deathsPerKill, m.deaths)
                 -- What you've really done outweighs the guesswork: mobs you keep killing at
                 -- about your level without dying are ones you can farm, elite or not.
                 if status ~= "ok" and why ~= "a boss" and m.ownKills >= 5 and m.ownDeaths == 0 then
