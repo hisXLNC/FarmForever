@@ -8,6 +8,12 @@
 -- and the estimate blends them, moving from theory towards real results as farming time adds up.
 -- Spots you can't farm (too high, elite, too strong, too slow, people like you die there)
 -- are marked, and left out unless asked for.
+--
+-- With the game database (Data.lua) every spawn in the world is a candidate spot before anyone
+-- farms it. There, what a kill is worth comes from the mob's loot table and coin at your
+-- auction house prices, how long you walk between kills comes from how many mobs spawn there
+-- (mob density), and kills an hour can't beat how fast they respawn. Spots players discover
+-- are added as their data arrives, and marked as found by players.
 
 local _, ns = ...
 local C = ns.calc
@@ -37,6 +43,77 @@ function R.guideValue(g, mlvl, price)
     local v = NO_COIN[g.kind] and 0 or C.coinGuess(math.max(mlvl, 1))
     for id, per in pairs(g.drops or {}) do v = v + per * price(id) end
     return v
+end
+
+-- The game database --------------------------------------------------------------------------
+
+R.DATA_KILLS = 20      -- how many looted kills the loot table counts as, until real loot outweighs it
+R.TYPICAL_SPAWNS = 8   -- spawns in a spot (a 10th of the map each way) the walking time setting is for
+R.MIN_RESPAWN = 60
+local RANK_CLS = { [0] = "normal", [1] = "elite", [2] = "rareelite", [3] = "worldboss", [4] = "rare" }
+
+local mobCache, cacheFor = {}, nil
+-- dataMob reads a mob from the game database: name, levels, class, health, coin and loot.
+function R.dataMob(npc)
+    local all = ns.data and ns.data.mobs
+    if cacheFor ~= all then mobCache, cacheFor = {}, all end
+    local d = all and all[npc]
+    if not d then return end
+    local m = mobCache[npc]
+    if m then return m end
+    m = { name = d.name or d[1], min = d.min or d[2], max = d.max or d[3], rank = d.rank or d[4] or 0,
+        health = d.health or d[5], minCoin = d.minCoin or d[6], maxCoin = d.maxCoin or d[7],
+        world = d.worldDropValue or d[8] or 0, loot = d.loot or d[9] or {}, skin = d.skinning or d[10], hp = {} }
+    m.min, m.max = m.min or m.max, m.max or m.min
+    if not m.max then return end
+    m.cls = RANK_CLS[m.rank] or "normal"
+    if m.health and m.health > 0 then m.hp[m.max] = m.health end
+    mobCache[npc] = m
+    return m
+end
+
+local function skins(me)
+    for name in pairs(me.profs or {}) do
+        if name:find("Skinning") then return true end
+    end
+end
+
+-- dataValue is what a kill should be worth from the database: its coin, its loot table (each
+-- item's chance) and the odd world drop, plus its skins when you know Skinning; at your prices.
+-- Also returns each item's chance a kill.
+function R.dataValue(m, price, me)
+    local items = {}
+    local function add(list, times)
+        for i = 1, #list, 2 do
+            local id, chance = list[i], list[i + 1]
+            if id and chance and chance > 0 then items[id] = (items[id] or 0) + chance / 100 * times end
+        end
+    end
+    add(m.loot, 1)
+    if m.skin and skins(me) then add(m.skin, 1) end
+    local v = m.minCoin and ((m.minCoin + (m.maxCoin or m.minCoin)) / 2) or C.coinGuess(m.max)
+    v = v + (m.world or 0)
+    for id, per in pairs(items) do v = v + per * price(id) end
+    return v, items
+end
+
+-- mobInfo puts what players' addons saw of a mob together with the database, which fills in
+-- what wasn't seen (its name, levels, class and health).
+local function mobInfo(db, npc)
+    local seen, dm = db.mobs[npc], R.dataMob(npc)
+    if not dm then return seen, nil end
+    if not seen or not seen.max then return dm, dm end
+    return setmetatable({}, { __index = function(_, k)
+        local v = seen[k]
+        if v == nil or (k == "hp" and next(v) == nil) then return dm[k] end
+        return v
+    end }), dm
+end
+
+-- walkFactor: the fewer mobs spawn in a spot, the further you walk between kills.
+function R.walkFactor(spawns)
+    if not spawns or spawns <= 0 then return 1 end
+    return math.max(0.5, math.min(2.5, math.sqrt(R.TYPICAL_SPAWNS / spawns)))
 end
 
 R.BUSY_HOURS = 3
@@ -98,7 +175,7 @@ function R.spots(db, char, me, price, opts)
     local function mobAt(s, npc)
         local m = s.mobs[npc]
         if not m then
-            m = { kills = 0, simKills = 0, deaths = 0, ownKills = 0, ownCombat = 0 }
+            m = { kills = 0, simKills = 0, deaths = 0, ownKills = 0, ownCombat = 0, ownDeaths = 0 }
             s.mobs[npc] = m
         end
         return m
@@ -124,6 +201,7 @@ function R.spots(db, char, me, price, opts)
                 s.you.value, s.you.farm = s.you.value + value, s.you.farm + r.farm
                 m.ownKills, m.ownCombat = m.ownKills + r.kills, m.ownCombat + r.combat
                 m.simKills, m.deaths = m.simKills + r.kills, m.deaths + (r.deaths or 0)
+                m.ownDeaths = m.ownDeaths + (r.deaths or 0)
             end
         elseif C.similar(me, r) then
             local p = s.players[sender] or { value = 0, farm = 0 }
@@ -139,50 +217,102 @@ function R.spots(db, char, me, price, opts)
             if map then mobAt(spot(tonumber(map), tonumber(cx), tonumber(cy)), npc) end
         end
     end
+    -- Every spawn in the world, from the game database: mobs about your level, how many of them
+    -- and how fast they come back.
+    for _, n in ipairs(ns.data and ns.data.spots or {}) do
+        local list, s = n[6] or {}, nil
+        for i = 1, #list, 3 do
+            local npc, count, respawn = list[i], list[i + 1] or 1, list[i + 2] or 300
+            local dm = R.dataMob(npc)
+            if dm and dm.max >= level - 12 and dm.max <= level + 5 and dm.cls ~= "worldboss" then
+                s = s or spot(n[1], n[2], n[3])
+                s.mx, s.my = n[4], n[5]
+                s.spawns = s.spawns or {}
+                local sp = s.spawns[npc] or { count = 0, respawn = 0 }
+                sp.respawn = (sp.respawn * sp.count + respawn * count) / (sp.count + count)
+                sp.count = sp.count + count
+                s.spawns[npc] = sp
+                mobAt(s, npc)
+            end
+        end
+    end
 
     local rows, listed = {}, {}
     for _, s in pairs(spots) do
         local mobs, totalW, items = {}, 0, {}
+        -- How many mobs spawn there sets how far you walk between kills.
+        local spawned = 0
+        for _, sp in pairs(s.spawns or {}) do spawned = spawned + sp.count end
+        local overhead = (opts.overhead or C.OVERHEAD) * (s.spawns and R.walkFactor(spawned) or 1)
         for npc, m in pairs(s.mobs) do
-            local info = db.mobs[npc]
+            local info, dm = mobInfo(db, npc)
             local mlvl = info and info.max
             if mlvl and (mlvl < 0 or (mlvl >= level - 12 and mlvl <= level + 5)) then
                 local d = drops[npc] or { kills = 0, value = 0, items = {} }
-                -- Until there's loot, a kill is worth the coin a mob of its level drops, or what the
-                -- guide says this spot's mobs drop when they're the guide's mobs.
+                -- Until there's enough loot, a kill is worth what the game database says the mob
+                -- drops, else what the guide says this spot's mobs drop, else the coin a mob of its
+                -- level drops.
                 local g = guideAt[s.key]
-                local prior = C.coinGuess(math.max(mlvl, 1))
-                if g and mlvl >= g.min - 2 and mlvl <= g.max + 2 then prior = R.guideValue(g, mlvl, price) end
-                local valuePerKill = (d.value + prior * C.PRIOR_KILLS) / (d.kills + C.PRIOR_KILLS)
-                local th = C.theory(me, info, math.max(mlvl, 1), valuePerKill, opts.overhead)
+                local prior, priorItems, priorKills = C.coinGuess(math.max(mlvl, 1)), nil, C.PRIOR_KILLS
+                if dm then
+                    prior, priorItems = R.dataValue(dm, price, me)
+                    priorKills = R.DATA_KILLS
+                elseif g and mlvl >= g.min - 2 and mlvl <= g.max + 2 then
+                    prior, priorItems = R.guideValue(g, mlvl, price), g.drops
+                end
+                local valuePerKill = (d.value + prior * priorKills) / (d.kills + priorKills)
+                local th = C.theory(me, info, math.max(mlvl, 1), valuePerKill, overhead)
                 local deathsPerKill = m.simKills >= 20 and m.deaths / m.simKills or nil
                 local status, why = C.safety(me, info, mlvl, th, deathsPerKill)
-                local w = math.max(m.kills, 1)
+                -- What you've really done outweighs the guesswork: mobs you keep killing at
+                -- about your level without dying are ones you can farm, elite or not.
+                if status ~= "ok" and why ~= "a boss" and m.ownKills >= 5 and m.ownDeaths == 0 then
+                    if m.ownKills >= 20 then
+                        status, why = "ok", nil
+                    else
+                        status, why = "risky", (why or "") .. ", but you've killed " .. m.ownKills
+                    end
+                end
+                -- How much of the spot a mob is: its spawns there when they're known (an odd
+                -- wanderer counts for little), else how often it was killed there.
+                local sp = s.spawns and s.spawns[npc]
+                local w = s.spawns and (sp and sp.count or 0.5) or math.max(m.kills, 1)
                 totalW = totalW + w
-                for id, q in pairs(d.items) do items[id] = (items[id] or 0) + w * q / math.max(d.kills, 1) end
-                if d.kills == 0 and g then
-                    for id, per in pairs(g.drops or {}) do items[id] = (items[id] or 0) + w * per end
+                local per = {}
+                for id, q in pairs(d.items) do per[id] = q end
+                if priorItems and (dm or d.kills == 0) then
+                    for id, chance in pairs(priorItems) do per[id] = (per[id] or 0) + chance * priorKills end
+                    for id, q in pairs(per) do items[id] = (items[id] or 0) + w * q / (d.kills + priorKills) end
+                else
+                    for id, q in pairs(per) do items[id] = (items[id] or 0) + w * q / math.max(d.kills, 1) end
                 end
                 mobs[#mobs + 1] = { npc = npc, info = info, name = info.name or ("mob " .. npc), th = th, perKill = valuePerKill,
                     w = w, status = status, why = why, yourTTK = m.ownKills > 0 and m.ownCombat / m.ownKills or nil,
-                    drops = d.kills, ownKills = m.ownKills }
+                    drops = d.kills, ownKills = m.ownKills, spawns = sp and sp.count, respawn = sp and sp.respawn,
+                    fromData = dm and d.kills < R.DATA_KILLS or nil }
             end
         end
         if #mobs > 0 then
-            local value, secs, status, why = 0, 0, "ok", nil
+            local value, secs, status, why, cap = 0, 0, "ok", nil, nil
             for _, mob in ipairs(mobs) do
                 value, secs = value + mob.w * mob.perKill, secs + mob.w * mob.th.cycle
                 -- A mob that's only an occasional wanderer there doesn't rule the spot out.
                 if mob.w / totalW >= 0.15 and worse(mob.status, status) then status, why = mob.status, mob.why end
+                -- You can't kill them faster than they come back.
+                if mob.spawns then cap = (cap or 0) + mob.spawns * 3600 / math.max(R.MIN_RESPAWN, mob.respawn) end
             end
             table.sort(mobs, function(a, b) return a.w > b.w end)
             local busy = 0
             for _ in pairs(s.busy or {}) do busy = busy + 1 end
             for id, q in pairs(items) do items[id] = q / totalW end
             local main, over = R.mainDrops(items, price, trend)
+            local kph = 3600 / (secs / totalW)
+            local capped = cap and kph > cap
+            if capped then kph = cap end
             local row = { key = s.key, map = s.map, cx = s.cx, cy = s.cy, mobs = mobs, status = status, why = why,
-                theory = value / secs * 3600 * R.busyFactor(busy), busy = busy, main = main, over = over,
-                guide = guideAt[s.key] }
+                theory = kph * value / totalW * R.busyFactor(busy), busy = busy, main = main, over = over,
+                guide = guideAt[s.key], kph = kph, cap = cap, capped = capped, spawns = s.spawns and spawned or nil,
+                walk = overhead, mx = s.mx, my = s.my }
             if s.you.farm >= 120 then row.you, row.youTime = s.you.value / s.you.farm * 3600, s.you.farm end
             local list, playersTime = {}, 0
             for _, p in pairs(s.players) do
@@ -193,6 +323,8 @@ function R.spots(db, char, me, price, opts)
             end
             row.playersN, row.playersTime = #list, playersTime
             row.players = C.median(list)
+            -- A spot players discovered: farmed by other FarmForever players, not from a guide.
+            row.found = #list > 0 and not row.guide or nil
             row.expected = C.estimate(row.theory, row.players, playersTime, row.you, row.youTime)
             if status ~= "no" or opts.showUnsafe then rows[#rows + 1] = row end
             listed[s.key] = true
@@ -224,7 +356,7 @@ function R.spots(db, char, me, price, opts)
     local trip = opts.trip or (ns.route and ns.route.trip)
     for _, row in ipairs(rows) do
         local x, y = (row.cx + 0.5) / ns.GRID, (row.cy + 0.5) / ns.GRID
-        if row.guide then x, y = row.guide.x, row.guide.y end
+        if row.guide then x, y = row.guide.x, row.guide.y elseif row.mx then x, y = row.mx, row.my end
         row.x, row.y = x, y
         row.trip = trip and trip(row.map, x, y) or nil
         row.worth = row.expected and (row.trip and row.expected * R.SESSION / (R.SESSION + row.trip) or row.expected)

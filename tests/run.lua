@@ -893,6 +893,112 @@ test("share codes and the minimap button", function()
     check(not FarmForeverMinimapButton:IsShown() and ns.db.settings.minimapButton == false, "minimap button hidden")
 end)
 
+test("game database: loot tables, mob density and respawns make spots", function()
+    local W, ns = fresh()
+    W.items[4306] = { name = "Silk Cloth", quality = 1, sell = 150 }
+    ns.data = { mobs = {
+        [5001] = { "Dense Boar", 29, 30, 0, 1100, 0, 0, 0, { 4306, 50 } },      -- a beast: no coin, silk half the time
+        [5002] = { "Lone Ogre", 30, 30, 0, 1100, 100, 300, 0, { 4306, 50 } },   -- 2c coin a kill on average
+        [5003] = { "Ogre Lord", 31, 31, 1, 4000, 500, 900, 0, { 4306, 100 } },  -- elite
+        [5004] = { "Old Wolf", 50, 50, 0, 3000, 0, 0, 0, { 4306, 100 } } },     -- far above you
+        spots = { { 1429, 2, 2, 0.25, 0.25, { 5001, 16, 300 } },
+                  { 1429, 3, 3, 0.35, 0.35, { 5002, 2, 300 } },
+                  { 1429, 7, 7, 0.75, 0.75, { 5003, 10, 300 } },
+                  { 1429, 8, 8, 0.85, 0.85, { 5004, 10, 300 } } } }
+    local s = ns.stats()
+    local by = {}
+    for _, row in ipairs(ns.rank.spots(ns.db, ns.char, s, ns.price, {})) do by[row.key] = row end
+    local dense, sparse = by["1429:2:2"], by["1429:3:3"]
+    check(dense and dense.spawns == 16 and dense.cap == 16 * 12, "16 boars back every 5 minutes: at most 192 kills an hour")
+    check(near(dense.walk, 12 * math.sqrt(8 / 16), 0.01), "lots of mobs: less walking " .. tostring(dense and dense.walk))
+    check(near(dense.mobs[1].perKill, 75, 0.01), "a kill is worth half a Silk Cloth: " .. tostring(dense and dense.mobs[1].perKill))
+    check(near(dense.theory, dense.kph * 75, 1) and not dense.capped, "should make = kills an hour x loot table value")
+    check(dense.main[1] and dense.main[1].id == 4306 and near(dense.main[1].per, 0.5), "main drop from the loot table")
+    check(near(dense.x, 0.25) and near(dense.y, 0.25), "routed to where they spawn")
+    check(sparse and near(sparse.walk, 24, 0.01), "two mobs: twice the walking " .. tostring(sparse and sparse.walk))
+    check(sparse.capped and near(sparse.kph, 24) and near(sparse.theory, 24 * (200 + 75), 1),
+        "two ogres back every 5 minutes cap you at 24 kills: " .. tostring(sparse.theory))
+    check(not by["1429:7:7"], "elites hidden")
+    check(not by["1429:8:8"], "mobs far above you left out")
+    -- The auction house moves the ranking: Silk on the AH at 2g makes the boars worth more.
+    local before = dense.theory
+    ns.prices.record(4306, 20000, time(), 50)
+    by = {}
+    for _, row in ipairs(ns.rank.spots(ns.db, ns.char, s, ns.price, {})) do by[row.key] = row end
+    check(by["1429:2:2"].theory > before * 50, "AH prices flow into the database spots: " .. by["1429:2:2"].theory)
+    -- Real loot takes over from the loot table as kills add up.
+    ns.char.kills["5001:30:1429:2:2"] = { npc = 5001, plvl = 30, ilvl = 28, map = 1429, cx = 2, cy = 2, kills = 100, combat = 1000,
+        farm = 2000, coin = 0, deaths = 0, items = { [4306] = 10 } }
+    by = {}
+    for _, row in ipairs(ns.rank.spots(ns.db, ns.char, s, ns.price, {})) do by[row.key] = row end
+    local per = by["1429:2:2"].mobs[1].perKill
+    check(near(per, (10 + 0.5 * 20) / 120 * ns.price(4306), 1), "100 kills with 10 silk outweigh the table: " .. per)
+    ns.data = nil
+end)
+
+test("the overlay shows what drops here and its price", function()
+    local W, ns = fresh()
+    W.items[4306] = { name = "Silk Cloth", quality = 1, sell = 150 }
+    W.items[3000] = { name = "Broken Tooth", quality = 0, sell = 40 }
+    ns.prices.record(4306, 5000, time(), 50)
+    target(W, MOB, 30)
+    for i = 1, 4 do
+        kill(W, "Creature-0-1-2-3-4280-01" .. i, 15, 200, 4306)
+        W.advance(12)
+    end
+    kill(W, "Creature-0-1-2-3-4280-019", 15, 200, 3000)
+    ns.setOverlay(true)
+    local lines = ns.overlayLines()
+    local head, silk, junk
+    for i, l in ipairs(lines) do
+        if type(l) == "string" and l:match("Drops here") then head = i end
+        if type(l) == "table" and l[1]:match("Silk Cloth") then silk = l end
+        if type(l) == "table" and l[1]:match("Vendor trash") then junk = l end
+    end
+    check(head, "a drops section")
+    check(silk and silk[1]:match("x4") and silk[2]:match("47s"), "silk: 4 looted, 50s on the AH less the cut: " .. tostring(silk and silk[2]))
+    check(junk and junk[2]:match("40c"), "grey items on one line: " .. tostring(junk and junk[2]))
+    ns.db.settings.overlayDrops = false
+    for _, l in ipairs(ns.overlayLines()) do check(type(l) == "string" and not l:match("Drops here"), "can be switched off") end
+end)
+
+test("spots players discover are added and announced; your own kills beat the guesswork", function()
+    local W, ns = fresh()
+    local db = ns.db
+    W.items[4306] = { name = "Silk Cloth", quality = 1, sell = 150 }
+    db.mobs[2] = { name = "Ogre", min = 30, max = 30, cls = "normal", hp = {}, at = {} }
+    for i = 1, 2 do
+        db.crowd["P" .. i .. "-TestRealm"] = { t = time(), recs = { ["2:30:100:5:5"] = { npc = 2, plvl = 30, ilvl = 28, map = 100, cx = 5, cy = 5,
+            kills = 60, combat = 900, farm = 1800, coin = 12000, deaths = 0, items = { [4306] = 40 } } } }
+    end
+    local rows = ns.rank.spots(db, ns.char, ns.stats(), ns.price, {})
+    check(rows[1] and rows[1].key == "100:5:5" and rows[1].found, "a spot only players know is listed, marked found")
+    W.printed = {}
+    local said = ns.announceFound()
+    check(said and said.key == "100:5:5", "announced")
+    check(W.printed[1] and W.printed[1]:match("players found a spot"), "in chat: " .. tostring(W.printed[1]))
+    check(not ns.announceFound(), "not again within the hour")
+    W.advance(3700)
+    check(not ns.announceFound(), "nor the same spot again that week")
+    ns.db.settings.announce = false
+    ns.db.announced = {}
+    W.advance(3700)
+    check(not ns.announceFound(), "can be switched off")
+    -- An elite you keep killing without dying isn't "can't farm".
+    db.mobs[9] = { name = "Ogre Guard", min = 30, max = 30, cls = "elite", hp = {}, at = {} }
+    local function farmed(kills)
+        ns.char.kills["9:30:100:6:6"] = { npc = 9, plvl = 30, ilvl = 28, map = 100, cx = 6, cy = 6, kills = kills, combat = kills * 13,
+            farm = kills * 25, coin = kills * 200, deaths = 0, items = {} }
+        for _, r in ipairs(ns.rank.spots(db, ns.char, ns.stats(), ns.price, { showUnsafe = true })) do
+            if r.key == "100:6:6" then return r end
+        end
+    end
+    check(farmed(2).status == "no", "elite, unknown: can't")
+    local r = farmed(8)
+    check(r.status == "risky" and r.why:match("you've killed 8"), "8 kills, no deaths: careful " .. tostring(r.why))
+    check(farmed(25).status == "ok", "25 kills, no deaths: fine")
+end)
+
 test("settings from an older version gain new options", function()
     package.loaded.wow = nil
     FarmForeverDB = { schema = 1, settings = { share = false } }

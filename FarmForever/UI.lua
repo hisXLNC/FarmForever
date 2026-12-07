@@ -233,6 +233,19 @@ local function spotTooltip(owner, row)
             ns.itemName(row.over.id), (row.over.dp and row.over.dp <= -0.15) and ("down " .. math.floor(-row.over.dp * 100 + 0.5) .. "%")
             or ("up " .. math.floor(row.over.dn * 100 + 0.5) .. "% in supply")), 1, 0.67, 0.2, true)
     end
+    if row.found then
+        GameTooltip:AddLine(("Found by players: %d FarmForever player%s like you farmed here and made about %s an hour."):format(
+            row.playersN, row.playersN == 1 and "" or "s", C.money(row.players)), 0.4, 0.8, 1, true)
+    end
+    if row.spawns then
+        local respawn, n = 0, 0
+        for _, m in ipairs(row.mobs) do
+            if m.spawns then respawn, n = respawn + m.respawn * m.spawns, n + m.spawns end
+        end
+        GameTooltip:AddLine(("%d mobs spawn here, back about %s after a kill, so at most %d kills an hour; with about %ds walking and looting between kills you'd make %d%s."):format(
+            row.spawns, n > 0 and duration(respawn / n) or "?", row.cap or 0, row.walk + 0.5, row.kph + 0.5,
+            row.capped and " (you'd kill them faster than they come back)" or ""), 0.8, 0.8, 0.8, true)
+    end
     if row.busy and row.busy > 0 then
         GameTooltip:AddLine(("Busy: %d other player%s farmed here in the last %d hours, so expect fewer mobs (the estimate allows for it)."):format(
             row.busy, row.busy == 1 and "" or "s", ns.rank.BUSY_HOURS), 1, 0.67, 0.2, true)
@@ -251,6 +264,14 @@ local function spotTooltip(owner, row)
             GameTooltip:AddLine(("Costs about %d%% of your health a kill."):format(math.min(m.th.share, 9.99) * 100), 1, 0.7, 0.4)
         end
         local drops, kills = topDrops(m.npc, 3)
+        local dm = m.fromData and ns.rank.dataMob(m.npc)
+        if dm then
+            local _, chances = ns.rank.dataValue(dm, ns.price, ns.viewStats())
+            drops = {}
+            for id, per in pairs(chances) do drops[#drops + 1] = { id = id, per = per, value = per * ns.price(id) } end
+            table.sort(drops, function(a, b) return a.value > b.value end)
+            for i = #drops, 4, -1 do drops[i] = nil end
+        end
         if row.guideOnly then
             drops = {}
             for id, per in pairs(g.drops or {}) do drops[#drops + 1] = { id = id, per = per, value = per * ns.price(id) } end
@@ -258,6 +279,7 @@ local function spotTooltip(owner, row)
         end
         GameTooltip:AddLine(("Worth %s a kill%s."):format(C.money(m.perKill),
             row.guideOnly and " (a guess from what the guide says they drop)"
+            or m.fromData and (kills > 0 and (" (from its loot table and " .. kills .. " kills seen)") or " (from its loot table at your prices)")
             or kills > 0 and (" (from " .. kills .. " kills seen)") or " (a guess: nobody has looted one yet)"), 0.8, 0.8, 0.8)
         for _, d in ipairs(drops) do
             GameTooltip:AddDoubleLine("  " .. ns.itemName(d.id), ("%.0f%% of kills, %s each"):format(math.min(d.per, 1) * 100, C.money(ns.price(d.id))), 1, 1, 1, 0.8, 0.8, 0.8)
@@ -328,7 +350,8 @@ local function setRow(r, row)
         texts = { place(row), mobsText(row), dropsText(row), "|cffffd100" .. gph(row.expected) .. "|r" .. ((row.you or row.players) and "" or " |cff888888stats|r"), trip(row.trip), gph(row.theory), gph(row.you),
             row.players and (gph(row.players) .. " |cffaaaaaa(" .. row.playersN .. ")|r") or gph(nil),
             COLOR[row.status] .. (row.status == "ok" and "safe" or row.status == "risky" and "risky" or "can't") .. "|r"
-                .. (row.over and " |cffffaa33over-farmed|r" or (row.busy or 0) > 0 and " |cffffaa33busy|r" or "") }
+                .. (row.over and " |cffffaa33over-farmed|r" or (row.busy or 0) > 0 and " |cffffaa33busy|r" or "")
+                .. (row.found and " |cff66ccfffound|r" or "") }
     end
     for i, c in ipairs(r.cells) do c:SetText(texts[i] or "") end
     r:Show()
@@ -820,6 +843,29 @@ function ns.suggest()
     end
 end
 
+-- announceFound says in chat when other players have discovered a spot you can farm that
+-- beats the best of the rest, at most once an hour and once a week for each spot.
+function ns.announceFound(rows)
+    local st = ns.db.settings
+    if not st.announce then return end
+    local now = time()
+    if now - (ns.db.announcedAt or 0) < 3600 then return end
+    rows = rows or ns.rank.spots(ns.db, ns.char, ns.readStats(), ns.price, { overhead = st.overhead })
+    local best = 0
+    for _, r in ipairs(rows) do
+        if not r.found and r.status == "ok" and r.worth then best = math.max(best, r.worth) end
+    end
+    ns.db.announced = ns.db.announced or {}
+    for _, r in ipairs(rows) do
+        if r.found and r.status == "ok" and r.worth and r.worth > best * 1.1 and now - (ns.db.announced[r.key] or 0) > 7 * 86400 then
+            ns.db.announced[r.key], ns.db.announcedAt = now, now
+            ns.print(("players found a spot you can farm: %s, about %s an hour (%d player%s like you made %s). /ff to see it."):format(
+                place(r), C.money(r.worth), r.playersN, r.playersN == 1 and "" or "s", C.money(r.players)))
+            return r
+        end
+    end
+end
+
 function ns.loaded()
     ns.share.start()
     ns.buildSettings()
@@ -827,6 +873,9 @@ function ns.loaded()
         ns.readStats()
         if ns.db.settings.overlay then ns.setOverlay(true) end
         if ns.db.settings.minimapButton then ns.setMinimapButton(true) end
+    end)
+    C_Timer.NewTicker(120, function()
+        if not ns.call(InCombatLockdown) then ns.announceFound() end
     end)
 end
 

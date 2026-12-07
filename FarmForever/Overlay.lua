@@ -1,6 +1,6 @@
 -- Overlay: a small panel on screen while you farm. It shows this session's gold per hour,
--- how fast you're killing compared with how fast you should, how this spot compares, and a
--- better spot nearby when there is one. Drag it to move it; right-click it for options.
+-- how fast you're killing compared with how fast you should, how this spot compares, a better
+-- spot nearby when there is one, and the mats that drop where you are with their prices. Drag it to move it; right-click it for options.
 
 local _, ns = ...
 local C = ns.calc
@@ -28,6 +28,44 @@ local function ranked()
         rankCache, rankedAt = ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, opts), time()
     end
     return rankCache
+end
+
+-- dropLines lists what drops where you're farming, best first, with each item's price: what
+-- you've looted this session (how many) and what the spot is known to drop (the chance a kill).
+-- Grey vendor trash goes on one line of its own.
+local MAX_DROPS = 5
+function ns.overlayDrops(s, here)
+    local byId = {}
+    local function entry(id)
+        local e = byId[id]
+        if not e then e = { id = id } byId[id] = e end
+        return e
+    end
+    for id, q in pairs(s and s.items or {}) do entry(id).got = q end
+    for _, d in ipairs(here and here.main or {}) do entry(d.id).per = d.per end
+    local list, junk = {}, 0
+    for id, e in pairs(byId) do
+        local name, quality = ns.prices.itemInfo(id)
+        e.price = ns.price(id)
+        if quality == 0 then
+            junk = junk + (e.got or 0) * e.price
+        elseif e.price > 0 then
+            e.name, e.quality = name, quality
+            -- Ranked by what it's made you, or for what you haven't looted yet, by what it should.
+            e.rank = e.got and e.got * e.price or (e.per or 0) * e.price * math.max(1, s and s.kills or 1)
+            list[#list + 1] = e
+        end
+    end
+    table.sort(list, function(a, b) return a.rank > b.rank or (a.rank == b.rank and a.id < b.id) end)
+    for i = #list, MAX_DROPS + 1, -1 do list[i] = nil end
+    return list, junk
+end
+
+local function shortItem(e)
+    local name = e.name or ("item " .. e.id)
+    if #name > 22 then name = name:sub(1, 21) .. "." end
+    local color = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[e.quality]
+    return (color and color.hex or "|cffffffff") .. name .. "|r"
 end
 
 -- lines works out what the overlay says. It's kept apart from drawing so it can be tested.
@@ -84,12 +122,33 @@ function ns.overlayLines()
     for _, row in ipairs(ranked()) do
         if row.status ~= "no" and row.key ~= (here and here.key) then
             if row.expected > mine * 1.2 and row.expected > 0 then
-                local x, y = (row.cx + 0.5) / ns.GRID, (row.cy + 0.5) / ns.GRID
-                if row.guide then x, y = row.guide.x, row.guide.y end
+                local x, y = row.x or (row.cx + 0.5) / ns.GRID, row.y or (row.cy + 0.5) / ns.GRID
                 lines[#lines + 1] = ("Better: %s (%d, %d) %s%s/h|r"):format(ns.mapName(row.map), x * 100 + 0.5, y * 100 + 0.5,
                     GOOD, C.money(row.expected))
             end
             break
+        end
+    end
+    -- The mats that drop here and what they sell for.
+    if ns.db.settings.overlayDrops ~= false then
+        local list, junk = ns.overlayDrops(s, here)
+        if #list > 0 or junk > 0 then
+            lines[#lines + 1] = "|cffffd100Drops here|r " .. DIM .. "(price each)|r"
+            for _, e in ipairs(list) do
+                local count = e.got and ("|cffffffff x" .. e.got .. "|r")
+                    or e.per and (DIM .. " " .. (e.per >= 1 and ("%.1f a kill"):format(e.per) or (math.max(1, math.floor(e.per * 100 + 0.5)) .. "%")) .. "|r")
+                    or ""
+                local w = ns.prices.worth(e.id)
+                local price = (w and w.onAH and "|cffffffff" or DIM) .. C.money(e.price) .. "|r"
+                if ns.prices.trend then
+                    local dp = ns.prices.trend(e.id)
+                    if dp and math.abs(dp) >= 0.05 then
+                        price = price .. (dp < 0 and BAD or GOOD) .. (" %+d%%|r"):format(dp * 100 + (dp < 0 and -0.5 or 0.5))
+                    end
+                end
+                lines[#lines + 1] = { "  " .. shortItem(e) .. count, price }
+            end
+            if junk > 0 then lines[#lines + 1] = { DIM .. "  Vendor trash|r", DIM .. C.money(junk) .. "|r" } end
         end
     end
     return lines, here
@@ -116,12 +175,17 @@ local function update()
     if not o or not o:IsShown() then return end
     local lines = ns.overlayLines()
     for i, fs in ipairs(o.lines) do
-        if lines[i] then
-            fs:SetText(lines[i])
+        local l, right = lines[i], o.rights[i]
+        if type(l) == "table" then l, right.text = l[1], l[2] else right.text = nil end
+        if l then
+            fs:SetText(l)
+            fs:SetWidth(right.text and 200 or 264)
             fs:Show()
         else
             fs:Hide()
         end
+        right:SetText(right.text or "")
+        right:SetShown(right.text ~= nil)
     end
     o:SetHeight(24 + #lines * 15)
 end
@@ -146,7 +210,7 @@ end
 
 local function build()
     o = CreateFrame("Button", "FarmForeverOverlay", UIParent)
-    o:SetSize(270, 60)
+    o:SetSize(280, 60)
     o:SetFrameStrata("MEDIUM")
     o:SetClampedToScreen(true)
     o:RegisterForDrag("LeftButton")
@@ -156,14 +220,18 @@ local function build()
     local title = o:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     title:SetPoint("TOPLEFT", 8, -6)
     title:SetText("FarmForever")
-    o.lines = {}
-    for i = 1, 7 do
+    o.lines, o.rights = {}, {}
+    for i = 1, 15 do
         local fs = o:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         fs:SetPoint("TOPLEFT", 8, -8 - i * 15)
-        fs:SetWidth(254)
+        fs:SetWidth(264)
         fs:SetJustifyH("LEFT")
         fs:SetWordWrap(false)
         o.lines[i] = fs
+        local right = o:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        right:SetPoint("TOPRIGHT", -8, -8 - i * 15)
+        right:SetJustifyH("RIGHT")
+        o.rights[i] = right
     end
     o:SetScript("OnDragStart", function(self) if not ns.db.settings.overlayLocked then self:StartMoving() end end)
     o:SetScript("OnDragStop", function(self)
