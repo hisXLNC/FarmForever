@@ -1,6 +1,7 @@
 ## Interface: 16001
 ## Title: FarmForever
 ## Notes: Finds the best places to farm gold for your level, gear and spec, from what you should kill things at, what you actually make, and what other players of the addon have seen.
+## X-License: GPL-3.0
 ## Version: 0.1.0
 ## Author: hisXLNC
 ## X-Website: https://github.com/hisXLNC/FarmForever

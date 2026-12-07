@@ -151,4 +151,12 @@ lua5.1 tests/run.lua
 
 ## License
 
-MIT
+FarmForever is free software under the [GNU General Public License v3.0](LICENSE): use it, share it and change it, and if you share a changed copy, share its source too.
+
+Copyright (c) 2026 hisXLNC.
+
+The game database (`FarmForever/Data.lua`) is built by `tools/build_data.py` from:
+- the [VMaNGOS](https://github.com/vmangos/core) world database (GPL-2.0 or later), for mobs, loot tables, spawns and respawn times
+- [QuestieDB](https://github.com/Questie/QuestieDB)'s WoW: Forever map bounds and spawn positions (offered under GPL-3.0), to place spawns on Forever's maps
+
+The commits used are named at the top of the file.
