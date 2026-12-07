@@ -51,6 +51,25 @@ function C.mobHP(info, level)
     return interp(MOB_HP, level) * (HP_TIMES[info and info.cls or "normal"] or 1)
 end
 
+-- typicalHP is the health of an ordinary mob of a level, before anything was seen.
+function C.typicalHP(level) return interp(MOB_HP, level) end
+
+-- statsAt imagines this character at another level, geared as well for that level as it is
+-- now for its own: weapon damage, spell power, health and armor grow (or shrink) like a mob's
+-- health does between the two levels, so a mob of each level takes as long to kill.
+function C.statsAt(s, level)
+    if not s.level or level == s.level then return s end
+    local t = {}
+    for k, v in pairs(s) do t[k] = v end
+    local f = interp(MOB_HP, level) / interp(MOB_HP, s.level)
+    for _, k in ipairs({ "mhAvg", "ohAvg", "rAvg", "spellPower", "hp", "armor" }) do
+        if t[k] then t[k] = t[k] * f end
+    end
+    if t.ilvl then t.ilvl = math.max(1, math.floor(t.ilvl * level / s.level + 0.5)) end
+    t.level, t.imagined, t.realLevel = level, true, s.level
+    return t
+end
+
 function C.mobDPS(level, cls) return interp(MOB_DPS, level) * (DPS_TIMES[cls or "normal"] or 1) end
 
 -- coinGuess is the coin an ordinary mob of a level drops on average, in copper.

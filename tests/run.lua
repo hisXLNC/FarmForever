@@ -620,6 +620,50 @@ test("columns resize, the window follows, and labels explain themselves", functi
     check(f.footer.text:match("Expected = by your stats"), "footer explains Expected: " .. tostring(f.footer.text))
 end)
 
+test("farm spots for another level", function()
+    local W, ns = fresh()
+    local C = ns.calc
+    local s = ns.stats()
+    -- Imagined stats: a level 50 version of this level 30 warrior.
+    local at50 = C.statsAt(s, 50)
+    check(at50.level == 50 and at50.imagined and at50.realLevel == 30, "imagined level 50")
+    check(at50.mhAvg > s.mhAvg * 2 and at50.hp > s.hp * 2, "stronger at 50")
+    check(s.level == 30 and s.mhAvg == (60 + 95) / 2, "your real stats untouched")
+    check(C.statsAt(s, 30) == s, "your own level is just you")
+    -- About as quick to kill an even-level mob at either level.
+    local t30 = C.theory(s, { cls = "normal" }, 30, 100).ttk
+    local t50 = C.theory(at50, { cls = "normal" }, 50, 100).ttk
+    check(math.abs(t30 - t50) / t30 < 0.25, ("even mobs die about as fast: %.1fs vs %.1fs"):format(t30, t50))
+    -- Mobs: one level 30, one level 50.
+    ns.db.mobs[1] = { name = "low", min = 30, max = 30, cls = "normal", hp = {}, at = { ["100:1:1"] = time() } }
+    ns.db.mobs[2] = { name = "high", min = 50, max = 50, cls = "normal", hp = {}, at = { ["100:2:2"] = time() } }
+    local function keys(me)
+        local k = {}
+        for _, r in ipairs(ns.rank.spots(ns.db, ns.char, me, ns.price, {})) do k[r.key] = true end
+        return k
+    end
+    local mine, high = keys(s), keys(at50)
+    check(mine["100:1:1"] and not mine["100:2:2"], "at your level: the level 30 spot")
+    check(high["100:2:2"] and not high["100:1:1"], "at 50: the level 50 spot, not the 30 one")
+    -- The window.
+    SlashCmdList.FARMFOREVER("")
+    ns.setViewLevel(50)
+    check(FarmForeverFrame.line1.text:match("Showing level 50") and FarmForeverFrame.line1.text:match("you're 30"), "headline says so: " .. FarmForeverFrame.line1.text)
+    check(ns.viewStats().level == 50, "window shows 50")
+    ns.setViewLevel(500)
+    check(ns.viewStats().level == 60, "capped at 60")
+    ns.setViewLevel(0)
+    check(ns.viewStats().level == 1, "at least 1")
+    ns.setViewLevel(30)
+    check(not ns.viewStats().imagined and FarmForeverFrame.line1.text:match("^Level 30"), "back to your own")
+    ns.setViewLevel(45)
+    ns.setViewLevel(nil)
+    check(ns.viewStats().level == 30, "Mine goes back")
+    -- The overlay and suggestions stay on your real level.
+    ns.setViewLevel(50)
+    check(ns.stats().level == 30, "the overlay still uses your own level")
+end)
+
 test("settings from an older version gain new options", function()
     package.loaded.wow = nil
     FarmForeverDB = { schema = 1, settings = { share = false } }

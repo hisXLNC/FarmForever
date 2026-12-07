@@ -9,6 +9,27 @@ local TOP, BOTTOM = 132, 34      -- room above the list and below it
 local MIN_COL = 36
 local frame, rows, header, scroll, tabs, unsafeBox, emptyText = nil, {}, {}, 0, {}, nil, nil
 local data = {}
+local viewLevel           -- the level the window shows farming for; nil is your own
+local levelBox, mineButton
+
+-- viewStats is your character at the level the window shows: yourself, or imagined at another
+-- level geared as well for it as you are now for yours.
+function ns.viewStats()
+    local s = ns.readStats()
+    if viewLevel and s.level and viewLevel ~= s.level then return C.statsAt(s, viewLevel) end
+    return s
+end
+
+local function maxLevel() return math.max(60, ns.stats().level or 1) end
+
+-- setViewLevel shows farming for another level (nil goes back to your own).
+function ns.setViewLevel(level)
+    local mine = ns.stats().level
+    if level then level = math.max(1, math.min(maxLevel(), math.floor(level))) end
+    if level == mine then level = nil end
+    viewLevel, scroll = level, 0
+    ns.refresh()
+end
 
 local SPOT_COLS = {
     { key = "place", title = "Place", w = 190 },
@@ -103,7 +124,7 @@ local function spotTooltip(owner, row)
         GameTooltip:AddLine((row.status == "no" and "You can't farm here: " or "Careful: ") .. (row.why or ""), 1, 0.4, 0.3, true)
     elseif row.mobs[1] then
         local m = row.mobs[1]
-        local above = (m.info.max or 0) - (ns.stats().level or 0)
+        local above = (m.info.max or 0) - (ns.viewStats().level or 0)
         GameTooltip:AddLine(("Safe for you: %s, about %ds a kill, costing about %d%% of your health."):format(
             above > 0 and (above .. " level above you") or above == 0 and "your level" or (-above .. " levels below you"),
             m.th.ttk + 0.5, math.min(m.th.share, 9.99) * 100), 0.33, 0.87, 0.33, true)
@@ -219,7 +240,7 @@ local function fit()
     local total = 0
     for _, col in ipairs(cols()) do total = total + ns.colWidth(col) end
     local screen = UIParent.GetWidth and UIParent:GetWidth() or 0
-    local width = math.max(700, total + 24)
+    local width = math.max(900, total + 24)
     if screen and screen > 0 then width = math.min(width, screen) end
     frame:SetWidth(width)
     for _, fs in ipairs({ frame.line1, frame.line2, frame.footer }) do fs:SetWidth(width - 28) end
@@ -251,9 +272,16 @@ local function layoutColumns()
 end
 
 local function headline()
-    local s = ns.readStats()
+    local s = ns.viewStats()
     local dps, how = C.theoryDPS(s)
-    local who = ("Level %d %s%s"):format(s.level or 0, s.spec and (s.spec .. " ") or "", s.class and (s.class:sub(1, 1) .. s.class:sub(2):lower()) or "")
+    local class = s.class and (s.class:sub(1, 1) .. s.class:sub(2):lower()) or ""
+    if s.imagined then
+        local line = ("|cff66bbffShowing level %d|r (you're %d): imagining your %s%s geared as well for level %d as you are now, about %d damage a second (%s). Your own results are from when you were about that level.")
+            :format(s.level, s.realLevel, s.spec and (s.spec .. " ") or "", class, s.level, dps, how)
+        local all, recent = ns.share.players()
+        return line, "Prices: " .. ns.priceSource() .. ". " .. ("Data from %d other players (%d in the last day)."):format(all, recent)
+    end
+    local who = ("Level %d %s%s"):format(s.level or 0, s.spec and (s.spec .. " ") or "", class)
     local line = ("%s, item level %d. You should deal about %d damage a second (%s)."):format(who, s.ilvl or 0, dps, how)
     -- How your real kill speed compares, from fights at about your level.
     local should, took = 0, 0
@@ -273,7 +301,9 @@ end
 
 function ns.refresh()
     if not frame or not frame:IsShown() then return end
-    local s = ns.readStats()
+    local s = ns.viewStats()
+    if levelBox and not levelBox:HasFocus() then levelBox:SetText(tostring(s.level or "")) end
+    if mineButton then mineButton:SetShown(s.imagined and true or false) end
     local opts = { overhead = ns.db.settings.overhead, showUnsafe = ns.db.settings.showUnsafe, sort = ns.db.settings.sort }
     if ns.db.settings.tab == "dungeons" then
         data = ns.rank.dungeons(ns.db, ns.char, s, ns.price)
@@ -415,6 +445,55 @@ local function build()
         ns.db.settings.showUnsafe = self:GetChecked() and true or false
         ns.refresh()
     end)
+
+    -- Level picker: see where to farm at another level. Type a level, use the arrows, or
+    -- scroll the mouse wheel over it; "Mine" goes back to your own.
+    local levelLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    levelLabel:SetPoint("TOPLEFT", 470, -83)
+    levelLabel:SetText("For level")
+    local down = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    down:SetSize(22, 22)
+    down:SetPoint("TOPLEFT", 528, -78)
+    down:SetText("<")
+    levelBox = CreateFrame("EditBox", nil, f, "InputBoxTemplate")
+    levelBox:SetSize(30, 20)
+    levelBox:SetPoint("LEFT", down, "RIGHT", 8, 0)
+    levelBox:SetAutoFocus(false)
+    levelBox:SetNumeric(true)
+    levelBox:SetMaxLetters(2)
+    levelBox:SetJustifyH("CENTER")
+    local up = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    up:SetSize(22, 22)
+    up:SetPoint("LEFT", levelBox, "RIGHT", 4, 0)
+    up:SetText(">")
+    mineButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    mineButton:SetSize(54, 22)
+    mineButton:SetPoint("LEFT", up, "RIGHT", 4, 0)
+    mineButton:SetText("Mine")
+    mineButton:Hide()
+    local function shown() return ns.viewStats().level or 1 end
+    down:SetScript("OnClick", function() ns.setViewLevel(shown() - 1) end)
+    up:SetScript("OnClick", function() ns.setViewLevel(shown() + 1) end)
+    mineButton:SetScript("OnClick", function() ns.setViewLevel(nil) end)
+    levelBox:SetScript("OnEnterPressed", function(self)
+        self:ClearFocus()
+        ns.setViewLevel(tonumber(self:GetText()))
+    end)
+    levelBox:SetScript("OnEscapePressed", function(self)
+        self:ClearFocus()
+        ns.refresh()
+    end)
+    levelBox:EnableMouseWheel(true)
+    levelBox:SetScript("OnMouseWheel", function(_, delta) ns.setViewLevel(shown() + delta) end)
+    for _, w in ipairs({ down, up, levelBox, mineButton }) do
+        w:HookScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:AddLine("Farm spots for another level")
+            GameTooltip:AddLine("Shows where to farm at the level you pick, imagining you geared as well for it as you are now. Type a level and press Enter, use the arrows, or scroll the mouse wheel here. Mine goes back to your own level.", 1, 1, 1, true)
+            GameTooltip:Show()
+        end)
+        w:HookScript("OnLeave", function() GameTooltip:Hide() end)
+    end
 
     for i = 1, #SPOT_COLS do
         local h = CreateFrame("Button", nil, f)
