@@ -1,7 +1,11 @@
--- Overlay: a small panel on screen while you farm. It shows what this session's loot is worth
--- (coin and items, and today's total) and its gold per hour,
--- how fast you're killing compared with how fast you should, how this spot compares, a better
--- spot nearby when there is one, and the mats that drop where you are with their prices. Drag it to move it; right-click it for options.
+-- Overlay: a small panel on screen while you farm. Each row has a label on the left:
+--   Gained  what this session's loot is worth (coin, and items at today's prices), an hour
+--   Today   all you've gained today
+--   Pace    your kills and how long each takes, against how long it could
+--   Spot    how you're doing against this spot's estimate (what it's made of is in the tooltip)
+--   Better  a better spot nearby, when there is one
+-- then a table of the mats that drop where you are: how many you got, the chance, the price.
+-- Drag it to move it; right-click it for options.
 
 local _, ns = ...
 local C = ns.calc
@@ -138,9 +142,20 @@ local function shortItem(e)
     return (color and color.hex or "|cffffffff") .. name .. "|r"
 end
 
--- lines works out what the overlay says. It's kept apart from drawing so it can be tested.
-function ns.overlayLines()
-    local lines = {}
+local GOLD = "|cffffd100"
+
+-- overlayRows works out what the overlay says, row by row. It's kept apart from drawing so it
+-- can be tested. A row has a label on the left, its text, and for drops, columns on the right
+-- (got, chance, price); { sep = true } is a thin divider. It also returns the spot you're in
+-- and how long the session has gone on, for the title.
+function ns.overlayRows()
+    local rows = {}
+    local function add(label, text, cols, kind)
+        rows[#rows + 1] = { label = label, text = text, cols = cols, kind = kind }
+    end
+    local function sep()
+        if #rows > 0 and not rows[#rows].sep then rows[#rows + 1] = { sep = true } end
+    end
     local map, cx, cy = ns.whereAmI()
     local here
     if map then
@@ -150,48 +165,48 @@ function ns.overlayLines()
         end
     end
     local s = ns.session()
-    local rate
+    local rate, clock
+    -- What you've gained: coin, and items at what they sell for now, so it's approximate (~).
     if s then
         local value, coin, items = sessionValue(s)
         local elapsed = math.max(60, time() - s.start)
-        rate = value / elapsed * 3600
-        -- Items are worth what they'd sell for now, so the total is approximate (~).
-        lines[#lines + 1] = ("Gained %s~%s|r in %s, %s%s/h|r"):format(GOOD, C.money(value), duration(elapsed), GOOD, C.money(rate))
-        local parts = DIM .. "coin " .. C.money(coin) .. " + items ~" .. C.money(items)
+        rate, clock = value / elapsed * 3600, duration(time() - s.start)
+        add("Gained", GOLD .. "~" .. C.money(value) .. "|r" .. DIM .. " · " .. C.money(rate) .. " an hour|r", nil, "gained")
+        add("", DIM .. C.money(coin) .. " coin + ~" .. C.money(items) .. " items|r", nil, "split")
         local today = gainedToday(s)
-        if today > value + 0.5 then parts = parts .. ", today ~" .. C.money(today) end
-        lines[#lines + 1] = parts .. "|r"
+        if today > value + 0.5 then add("Today", GOLD .. "~" .. C.money(today) .. "|r", nil, "today") end
+    else
+        add("", DIM .. "Kill and loot something to start a session.|r", nil, "start")
+        local today = gainedToday(nil)
+        if today > 0 then add("Today", GOLD .. "~" .. C.money(today) .. "|r", nil, "today") end
+    end
+    sep()
+    -- How fast you're killing, against how fast you could.
+    if s then
         local ttk = s.kills > 0 and s.combat / s.kills
         local should = here and here.mobs[1] and here.mobs[1].th.ttk
-        local speed = ("%d kills"):format(s.kills)
+        local pace = ("%d kills"):format(s.kills)
         if ttk and ttk > 0 then
-            speed = speed .. (", %ds each"):format(ttk + 0.5)
+            pace = pace .. (" · %ds each"):format(ttk + 0.5)
             if should then
                 local color = ttk <= should * 1.15 and GOOD or (ttk <= should * 1.6 and WARN or BAD)
-                speed = speed .. (" %s(should be %ds)|r"):format(color, should + 0.5)
+                pace = pace .. (" %s(aim %ds)|r"):format(color, should + 0.5)
             end
         end
-        lines[#lines + 1] = speed
-    else
-        lines[#lines + 1] = DIM .. "Kill and loot something to start a session.|r"
-        local today = gainedToday(nil)
-        if today > 0 then lines[#lines + 1] = ("Gained today %s~%s|r"):format(GOOD, C.money(today)) end
+        add("Pace", pace, nil, "pace")
     end
+    -- This spot: how you're doing against its estimate.
     if here then
-        -- Your actual against the estimate for this spot.
-        local line = "Here: estimate " .. C.money(here.expected) .. "/h"
+        local text = "estimate " .. C.money(here.expected) .. "/h"
         if rate and here.expected and here.expected > 0 then
             local diff = (rate - here.expected) / here.expected * 100
             local color = diff >= -10 and GOOD or (diff >= -35 and WARN or BAD)
-            line = line .. (", you %s%+d%%|r"):format(color, diff >= 0 and math.floor(diff + 0.5) or -math.floor(-diff + 0.5))
+            local pct = math.floor(math.abs(diff) + 0.5)
+            text = ("%s%d%% %s|r its %s/h"):format(color, pct, diff >= 0 and "above" or "below", C.money(here.expected))
         end
-        lines[#lines + 1] = line
-        local parts = { "should " .. C.money(here.theory) }
-        if here.players then parts[#parts + 1] = "players " .. C.money(here.players) end
-        if here.you then parts[#parts + 1] = "you before " .. C.money(here.you) end
-        lines[#lines + 1] = DIM .. table.concat(parts, ", ") .. " (per hour)|r"
+        add("Spot", text, nil, "spot")
         if here.status ~= "ok" then
-            lines[#lines + 1] = (here.status == "no" and BAD .. "Farming here is ineffective: " or WARN .. "Careful: ") .. (here.why or "") .. "|r"
+            add("", (here.status == "no" and BAD .. "Farming here is ineffective: " or WARN .. "Careful: ") .. (here.why or "") .. "|r", nil, "warn")
         end
     end
     -- A better place you can farm, if one makes at least a fifth more.
@@ -200,23 +215,21 @@ function ns.overlayLines()
         if row.status ~= "no" and row.key ~= (here and here.key) then
             if row.expected > mine * 1.2 and row.expected > 0 then
                 local x, y = row.x or (row.cx + 0.5) / ns.GRID, row.y or (row.cy + 0.5) / ns.GRID
-                lines[#lines + 1] = ("Better: %s (%d, %d) %s%s/h|r"):format(ns.mapName(row.map), x * 100 + 0.5, y * 100 + 0.5,
-                    GOOD, C.money(row.expected))
+                add("Better", ("%s %d, %d · %s%s/h|r"):format(ns.mapName(row.map), x * 100 + 0.5, y * 100 + 0.5,
+                    GOOD, C.money(row.expected)), nil, "better")
             end
             break
         end
     end
-    -- The mats that drop here and what they sell for.
+    -- The mats that drop here: how many you got, the chance a kill drops each, and the price.
     if ns.db.settings.overlayDrops ~= false then
         local list, junk = ns.overlayDrops(s, here)
         if #list > 0 or junk > 0 then
-            lines[#lines + 1] = "|cffffd100Drops here|r " .. DIM .. "(price each)|r"
+            sep()
+            add(nil, GOLD .. "Drops here|r", { DIM .. "got|r", DIM .. "drop|r", DIM .. "each|r" }, "head")
             for _, e in ipairs(list) do
-                -- How many you've looted, then the chance a kill (more than one a kill: how many).
-                local count = e.got and ("|cffffffff x" .. e.got .. "|r") or ""
-                if e.per then
-                    count = count .. DIM .. " " .. (e.per >= 1 and ("%.1f a kill"):format(e.per) or ns.chanceText(e.per)) .. "|r"
-                end
+                local chance = ""
+                if e.per then chance = e.per >= 1 and ("%.1f/kill"):format(e.per) or ns.chanceText(e.per) end
                 local w = ns.prices.worth(e.id)
                 local price = (w and w.onAH and "|cffffffff" or DIM) .. C.money(e.price) .. "|r"
                 if ns.prices.trend then
@@ -225,12 +238,28 @@ function ns.overlayLines()
                         price = price .. (dp < 0 and BAD or GOOD) .. (" %+d%%|r"):format(dp * 100 + (dp < 0 and -0.5 or 0.5))
                     end
                 end
-                lines[#lines + 1] = { "  " .. shortItem(e) .. count, price }
+                add(nil, shortItem(e), { e.got and tostring(e.got) or DIM .. "-|r", chance, price }, "drop")
             end
-            if junk > 0 then lines[#lines + 1] = { DIM .. "  Vendor trash|r", DIM .. C.money(junk) .. "|r" } end
+            if junk > 0 then add(nil, DIM .. "Vendor trash|r", { "", "", DIM .. C.money(junk) .. "|r" }, "junk") end
         end
     end
-    return lines, here
+    if rows[#rows] and rows[#rows].sep then rows[#rows] = nil end
+    return rows, here, clock
+end
+
+-- overlayLines is the same as plain lines of text, for tests and for reading at a glance.
+function ns.overlayLines()
+    local lines = {}
+    for _, r in ipairs((ns.overlayRows())) do
+        if not r.sep then
+            local parts = {}
+            if r.label and r.label ~= "" then parts[#parts + 1] = r.label end
+            parts[#parts + 1] = r.text
+            for _, c in ipairs(r.cols or {}) do if c ~= "" then parts[#parts + 1] = c end end
+            lines[#lines + 1] = table.concat(parts, "  ")
+        end
+    end
+    return lines
 end
 
 local function place()
@@ -250,23 +279,58 @@ function ns.overlayLook()
     place()
 end
 
+-- Layout, in pixels: the overlay's width, the label column, and the drop columns from the right.
+local WIDTH, PAD, ROW, SEP = 300, 8, 15, 7
+local LABEL = 50
+local COLS = { { right = 72 + 46, width = 26 }, { right = 72, width = 44 }, { right = 0, width = 68 } } -- got, drop, each
+local MAX_ROWS = 18
+
+local here -- the spot you're in, for the tooltip
+
 local function update()
     if not o or not o:IsShown() then return end
-    local lines = ns.overlayLines()
-    for i, fs in ipairs(o.lines) do
-        local l, right = lines[i], o.rights[i]
-        if type(l) == "table" then l, right.text = l[1], l[2] else right.text = nil end
-        if l then
-            fs:SetText(l)
-            fs:SetWidth(right.text and 200 or 264)
-            fs:Show()
-        else
-            fs:Hide()
+    local rows, at, clock = ns.overlayRows()
+    here = at
+    o.clock:SetText(clock and (DIM .. clock .. "|r") or "")
+    local y = -24
+    for i, r in ipairs(o.rows) do
+        local row = rows[i]
+        r.label:Hide() r.text:Hide() r.line:Hide()
+        for _, c in ipairs(r.cols) do c:Hide() end
+        if row and row.sep then
+            r.line:ClearAllPoints()
+            r.line:SetPoint("TOPLEFT", PAD, y - 3)
+            r.line:SetPoint("TOPRIGHT", -PAD, y - 3)
+            r.line:Show()
+            y = y - SEP
+        elseif row then
+            local left = PAD
+            if row.label then
+                r.label:ClearAllPoints()
+                r.label:SetPoint("TOPLEFT", PAD, y)
+                r.label:SetText(row.label)
+                r.label:Show()
+                left = PAD + LABEL
+            end
+            local right = WIDTH - PAD
+            if row.cols then
+                for k, c in ipairs(r.cols) do
+                    c:ClearAllPoints()
+                    c:SetPoint("TOPRIGHT", -PAD - COLS[k].right, y)
+                    c:SetText(row.cols[k] or "")
+                    c:Show()
+                end
+                right = WIDTH - PAD - COLS[1].right - COLS[1].width - 4
+            end
+            r.text:ClearAllPoints()
+            r.text:SetPoint("TOPLEFT", left, y)
+            r.text:SetWidth(right - left)
+            r.text:SetText(row.text)
+            r.text:Show()
+            y = y - ROW
         end
-        right:SetText(right.text or "")
-        right:SetShown(right.text ~= nil)
     end
-    o:SetHeight(24 + math.min(#lines, #o.lines) * 15)
+    o:SetHeight(-y + 6)
 end
 
 local function menu()
@@ -287,31 +351,55 @@ local function menu()
     end
 end
 
+-- overlayTooltip says what the spot's estimate is made of, and how to use the overlay.
+function ns.overlayTooltip(owner)
+    GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
+    GameTooltip:AddLine("FarmForever")
+    if here then
+        GameTooltip:AddLine(("This spot's estimate: %s an hour."):format(C.money(here.expected)), 1, 1, 1, true)
+        GameTooltip:AddDoubleLine("By your stats", C.money(here.theory) .. "/h", 0.8, 0.8, 0.8, 1, 1, 1)
+        if here.players then GameTooltip:AddDoubleLine("Players like you", C.money(here.players) .. "/h", 0.8, 0.8, 0.8, 1, 1, 1) end
+        if here.you then GameTooltip:AddDoubleLine("You, before", C.money(here.you) .. "/h", 0.8, 0.8, 0.8, 1, 1, 1) end
+        GameTooltip:AddLine(" ")
+    end
+    GameTooltip:AddLine("Gained counts coin, and items at what they sell for now.", 0.8, 0.8, 0.8, true)
+    GameTooltip:AddLine("Click to open the window. Drag to move. Right-click for options.", 0.8, 0.8, 0.8, true)
+    GameTooltip:Show()
+end
+
 local function build()
     o = CreateFrame("Button", "FarmForeverOverlay", UIParent)
-    o:SetSize(280, 60)
+    o:SetSize(WIDTH, 60)
     o:SetFrameStrata("MEDIUM")
     o:SetClampedToScreen(true)
     o:RegisterForDrag("LeftButton")
     o:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     o.bg = o:CreateTexture(nil, "BACKGROUND")
     o.bg:SetAllPoints()
-    local title = o:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    title:SetPoint("TOPLEFT", 8, -6)
+    local title = o:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    title:SetPoint("TOPLEFT", PAD, -6)
     title:SetText("FarmForever")
     o.title = title
-    o.lines, o.rights = {}, {}
-    for i = 1, 15 do
-        local fs = o:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        fs:SetPoint("TOPLEFT", 8, -8 - i * 15)
-        fs:SetWidth(264)
-        fs:SetJustifyH("LEFT")
-        fs:SetWordWrap(false)
-        o.lines[i] = fs
-        local right = o:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        right:SetPoint("TOPRIGHT", -8, -8 - i * 15)
-        right:SetJustifyH("RIGHT")
-        o.rights[i] = right
+    o.clock = o:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    o.clock:SetPoint("TOPRIGHT", -PAD, -8)
+    o.rows = {}
+    for i = 1, MAX_ROWS do
+        local r = { cols = {} }
+        r.label = o:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        r.label:SetJustifyH("LEFT")
+        r.text = o:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.text:SetJustifyH("LEFT")
+        r.text:SetWordWrap(false)
+        for k = 1, #COLS do
+            local c = o:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            c:SetJustifyH("RIGHT")
+            c:SetWidth(COLS[k].width)
+            r.cols[k] = c
+        end
+        r.line = o:CreateTexture(nil, "ARTWORK")
+        r.line:SetHeight(1)
+        r.line:SetColorTexture(1, 1, 1, 0.12)
+        o.rows[i] = r
     end
     o:SetScript("OnDragStart", function(self) if not ns.db.settings.overlayLocked then self:StartMoving() end end)
     o:SetScript("OnDragStop", function(self)
@@ -322,12 +410,7 @@ local function build()
     o:SetScript("OnClick", function(_, button)
         if button == "RightButton" then menu() else FarmForever_Toggle() end
     end)
-    o:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:AddLine("FarmForever")
-        GameTooltip:AddLine("Click to open the window. Drag to move. Right-click for options.", 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
+    o:SetScript("OnEnter", ns.overlayTooltip)
     o:SetScript("OnLeave", function() GameTooltip:Hide() end)
     o:SetScript("OnShow", update)
     C_Timer.NewTicker(2, update)

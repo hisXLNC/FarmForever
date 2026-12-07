@@ -434,11 +434,15 @@ test("window, overlay and settings open and fill in", function()
     check(FarmForeverFrame:IsShown(), "dungeons tab opens")
     check(FarmForeverOverlay and FarmForeverOverlay:IsShown(), "overlay shows")
     local lines = ns.overlayLines()
-    check(lines[1]:match("^Gained .*~") and lines[1]:match("/h"), "overlay shows what you gained and gold per hour: " .. lines[1])
-    check(lines[2]:match("coin .+ %+ items ~"), "overlay splits coin and items: " .. tostring(lines[2]))
-    check(lines[3]:match("5 kills, %d+s each") and lines[3]:match("should be"), "overlay compares kill speed: " .. tostring(lines[3]))
-    check(lines[4] and lines[4]:match("^Here: estimate .+/h, you .*[+-]%d+%%"), "overlay compares you with the estimate: " .. tostring(lines[4]))
-    check(lines[5] and lines[5]:match("should %d"), "overlay shows what the estimate is made of: " .. tostring(lines[5]))
+    check(lines[1]:match("^Gained  .*~") and lines[1]:match("an hour"), "overlay shows what you gained and gold per hour: " .. lines[1])
+    check(lines[2]:match(" coin %+ ~.+ items"), "overlay splits coin and items: " .. tostring(lines[2]))
+    check(lines[3]:match("^Pace  5 kills · %d+s each") and lines[3]:match("aim %d+s"), "overlay compares kill speed: " .. tostring(lines[3]))
+    check(lines[4] and lines[4]:match("^Spot  .*%d+%% [abovelw]+|r its .+/h"), "overlay compares you with the estimate: " .. tostring(lines[4]))
+    local rows, at, clock = ns.overlayRows()
+    check(rows[3].sep and clock and clock:match("%dm %d%ds"), "a divider, and the session's time by the title: " .. tostring(clock))
+    ns.overlayTooltip(FarmForeverOverlay)
+    local tip = table.concat(GameTooltip.lines or {}, " / ")
+    check(at and tip:match("By your stats"), "the tooltip shows what the estimate is made of: " .. tip)
     SlashCmdList.FARMFOREVER("overlay")
     check(not FarmForeverOverlay:IsShown() and ns.db.settings.overlay == false, "overlay hides")
     SlashCmdList.FARMFOREVER("settings")
@@ -456,18 +460,19 @@ test("overlay shows what you gained from coin and items, and today's total", fun
     -- A finished session from earlier today, worth 5g.
     ns.char.history = { { start = time() - 3600, sec = 1200, kills = 20, value = 50000, items = {}, coin = 50000 } }
     local l = ns.overlayLines()
-    check(l[1]:match("start a session") and l[2] and l[2]:match("Gained today .*~5g"), "today's total without a session: " .. tostring(l[2]))
+    check(l[1]:match("start a session") and l[2] and l[2]:match("^Today  .*~5g"), "today's total without a session: " .. tostring(l[2]))
     ns.char.session = { start = time() - 600, last = time(), kills = 4, combat = 40, coin = 1234,
         items = { [2318] = 10 }, mobs = {} }
     l = ns.overlayLines()
     -- 12s 34c coin + 10 x 1s 50c items = 27s 34c
-    check(l[1]:match("^Gained .*~" .. C.money(2734)) and l[1]:match("in 10m 00s"), "session total: " .. l[1])
-    check(l[2]:match("coin " .. C.money(1234) .. " %+ items ~" .. C.money(1500)), "coin and items apart: " .. l[2])
-    check(l[2]:match("today ~" .. C.money(52734)), "and today's total: " .. l[2])
+    check(l[1]:match("^Gained  .*~" .. C.money(2734)), "session total: " .. l[1])
+    check(select(3, ns.overlayRows()) == "10m 00s", "how long the session has gone on")
+    check(l[2]:match(C.money(1234) .. " coin %+ ~" .. C.money(1500) .. " items"), "coin and items apart: " .. l[2])
+    check(l[3]:match("^Today  .*~" .. C.money(52734)), "and today's total: " .. l[3])
     -- Yesterday's sessions don't count toward today.
     ns.char.history[1].start = time() - 2 * 86400
     l = ns.overlayLines()
-    check(not l[2]:match("today"), "only today's sessions count: " .. l[2])
+    check(not l[3]:match("^Today"), "only today's sessions count: " .. l[3])
 end)
 
 test("spots are found and estimated without killing or looting", function()
@@ -1095,19 +1100,18 @@ test("the overlay shows what drops here and its price", function()
     kill(W, "Creature-0-1-2-3-4280-019", 15, 200, 3000)
     ns.setOverlay(true)
     ns.overlayRefresh()
-    local lines = ns.overlayLines()
     local head, silk, junk
-    for i, l in ipairs(lines) do
-        if type(l) == "string" and l:match("Drops here") then head = i end
-        if type(l) == "table" and l[1]:match("Silk Cloth") then silk = l end
-        if type(l) == "table" and l[1]:match("Vendor trash") then junk = l end
+    for _, r in ipairs((ns.overlayRows())) do
+        if r.kind == "head" then head = r end
+        if r.kind == "drop" and r.text:match("Silk Cloth") then silk = r end
+        if r.kind == "junk" then junk = r end
     end
-    check(head, "a drops section")
-    check(silk and silk[1]:match("x4") and silk[2]:match("47s"), "silk: 4 looted, 50s on the AH less the cut: " .. tostring(silk and silk[2]))
-    check(silk and silk[1]:match("80%%"), "silk: dropped from 4 of 5 kills: " .. tostring(silk and silk[1]))
-    check(junk and junk[2]:match("40c"), "grey items on one line: " .. tostring(junk and junk[2]))
+    check(head and head.text:match("Drops here") and head.cols[1]:match("got") and head.cols[3]:match("each"), "a drops table with its columns")
+    check(silk and silk.cols[1] == "4" and silk.cols[3]:match("47s"), "silk: 4 looted, 50s on the AH less the cut: " .. tostring(silk and silk.cols[3]))
+    check(silk and silk.cols[2]:match("80%%"), "silk: dropped from 4 of 5 kills: " .. tostring(silk and silk.cols[2]))
+    check(junk and junk.cols[3]:match("40c"), "grey items on one line: " .. tostring(junk and junk.cols[3]))
     ns.db.settings.overlayDrops = false
-    for _, l in ipairs(ns.overlayLines()) do check(type(l) == "string" and not l:match("Drops here"), "can be switched off") end
+    for _, l in ipairs(ns.overlayLines()) do check(not l:match("Drops here"), "can be switched off") end
 end)
 
 test("the overlay's drops follow the mobs you're killing now", function()
@@ -1131,12 +1135,12 @@ test("the overlay's drops follow the mobs you're killing now", function()
     ns.setOverlay(true)
     ns.overlayRefresh()
     local silk, linen
-    for _, l in ipairs(ns.overlayLines()) do
-        if type(l) == "table" and l[1]:match("Silk Cloth") then silk = l end
-        if type(l) == "table" and l[1]:match("Linen Cloth") then linen = l end
+    for _, r in ipairs((ns.overlayRows())) do
+        if r.kind == "drop" and r.text:match("Silk Cloth") then silk = r end
+        if r.kind == "drop" and r.text:match("Linen Cloth") then linen = r end
     end
     check(not silk, "the mobs you left behind drop out")
-    check(linen and linen[1]:match("x2") and linen[1]:match("50%%"), "the new mob's drops: " .. tostring(linen and linen[1]))
+    check(linen and linen.cols[1] == "2" and linen.cols[2]:match("50%%"), "the new mob's drops: " .. tostring(linen and linen.cols[2]))
 end)
 
 test("spots players discover are added and announced; your own kills beat the guesswork", function()
