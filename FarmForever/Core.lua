@@ -116,6 +116,30 @@ function ns.mapName(map)
     return info and info.name or ("Map " .. map)
 end
 
+-- dataMap turns a map in the game database into the game's map ID. Zones WoW: Forever added
+-- aren't in any database with their map IDs, so they're named instead, and found by name in
+-- the game's own map list (looked through once, the first time one is needed). nil when this
+-- client has no zone of that name.
+ns.MAP_SCAN = 6000
+local mapByName
+function ns.dataMap(map)
+    if type(map) ~= "string" then return map end
+    if not mapByName then
+        mapByName = {}
+        local zone = Enum and Enum.UIMapType and Enum.UIMapType.Zone or 3
+        for id = 1, ns.MAP_SCAN do
+            local info = C_Map and ns.call(C_Map.GetMapInfo, id)
+            local name = info and info.name
+            -- A zone wins over a city, a dungeon or a floor with the same name.
+            if name and (not mapByName[name] or (info.mapType == zone and mapByName[name].type ~= zone)) then
+                mapByName[name] = { id = id, type = info.mapType }
+            end
+        end
+    end
+    local m = mapByName[map]
+    return m and m.id
+end
+
 -- npcOf reads the creature ID out of a unit's GUID ("Creature-0-1-2-3-NPCID-spawn").
 function ns.npcOf(guid)
     guid = ns.known(guid)

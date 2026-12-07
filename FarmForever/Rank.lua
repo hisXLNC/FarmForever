@@ -245,8 +245,11 @@ function R.spots(db, char, me, price, opts)
             local npc, count, respawn = list[i], list[i + 1] or 1, list[i + 2] or 300
             local dm = R.dataMob(npc)
             if dm and dm.new then count = math.min(count, R.NEW_MOB_SPAWNS) end
+            if db.notMobs and db.notMobs[npc] then dm = nil end -- seen in the game: friendly, or a critter
             if dm and dm.max >= level - 12 and dm.max <= level + 5 and dm.cls ~= "worldboss" then
-                s = s or spot(n[1], n[2], n[3])
+                local map = ns.dataMap(n[1])
+                if not map then break end
+                s = s or spot(map, n[2], n[3])
                 s.mx, s.my = n[4], n[5]
                 s.spawns = s.spawns or {}
                 local sp = s.spawns[npc] or { count = 0, respawn = 0 }

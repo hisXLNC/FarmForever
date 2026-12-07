@@ -86,11 +86,15 @@ end
 
 -- Spots ---------------------------------------------------------------------
 local perMap, mobInSpot, resp, respOK = {}, {}, 0, 0
+local namedSpots = {} -- zone name -> spots, for zones Forever added
 local spotsOf = {} -- npc -> { {map, spot}, ... }
 for i, s in ipairs(d.spots) do
     local map, cx, cy, mx, my, list = s[1], s[2], s[3], s[4], s[5], s[6]
     local what = ("spot %d (map %s %s,%s)"):format(i, tostring(map), tostring(cx), tostring(cy))
-    check(map >= 1411 and map <= 1458, "%s uiMapID", what)
+    if type(map) == "string" then namedSpots[map] = (namedSpots[map] or 0) + 1 end
+    -- a Classic uiMapID, or the name of a zone Forever added (resolved in game)
+    check((type(map) == "number" and map >= 1411 and map <= 1458) or (type(map) == "string" and map ~= ""),
+        "%s uiMapID or zone name", what)
     check(cx >= 0 and cx <= 9 and cy >= 0 and cy <= 9 and cx % 1 == 0 and cy % 1 == 0, "%s cell", what)
     check(mx >= cx / 10 - 1e-6 and mx <= (cx + 1) / 10 + 1e-6 and my >= cy / 10 - 1e-6 and my <= (cy + 1) / 10 + 1e-6,
         "%s mean %.4f,%.4f outside its cell", what, mx, my)
@@ -125,7 +129,7 @@ for _, z in ipairs(zones) do
     check(n >= 5 and n <= 100, "map %d has %d spots", z, n)
 end
 for map, n in pairs(perMap) do
-    check(n <= 100, "map %d has %d spots (more than the 10x10 grid)", map, n)
+    check(n <= 100, "map %s has %d spots (more than the 10x10 grid)", tostring(map), n)
 end
 
 -- Known places ----------------------------------------------------------------
@@ -165,6 +169,11 @@ check(wolf and wolf[10] and #wolf[10] > 0, "Mangy Wolf (525) is skinnable")
 local guard = d.mobs[68] -- Stormwind City Guard
 check(guard == nil, "Stormwind City Guard is not a mob")
 check(d.mobs[620] == nil, "Chicken (critter) is not a mob")
+local bt = d.mobs[2850] -- Broken Tooth: the Forever delta's lone maxLevel 60 is ignored
+check(bt == nil or bt[3] <= 40, "Broken Tooth levels %s-%s", bt and bt[2], bt and bt[3])
+for id, m in pairs(d.mobs) do
+    check(m[1] ~= "Minion of Omen", "event mob Minion of Omen (%d) is listed", id)
+end
 
 -- Gathering -------------------------------------------------------------------
 for id, o in pairs(d.objects) do
@@ -176,7 +185,8 @@ end
 local nodeResp, nodeOK = 0, 0
 for i, n in ipairs(d.nodes) do
     local what = ("node cell %d (map %s)"):format(i, tostring(n[1]))
-    check(n[1] >= 1411 and n[1] <= 1458 and n[2] >= 0 and n[2] <= 9 and n[3] >= 0 and n[3] <= 9, "%s position", what)
+    check(((type(n[1]) == "number" and n[1] >= 1411 and n[1] <= 1458) or (type(n[1]) == "string" and n[1] ~= ""))
+        and n[2] >= 0 and n[2] <= 9 and n[3] >= 0 and n[3] <= 9, "%s position", what)
     for j = 1, #n[6], 3 do
         check(d.objects[n[6][j]] ~= nil, "%s object %s missing", what, tostring(n[6][j]))
         check(n[6][j + 1] > 0 and n[6][j + 2] > 0, "%s count/respawn", what)
@@ -200,6 +210,12 @@ for _ in pairs(perMap) do maps = maps + 1 end
 print(("Data.lua %s: %d mobs (%d skinnable), %d spots on %d maps, %d items, %d objects, %d nodes, %.0f KB")
     :format(d.sources, count(d.mobs), skinnable, #d.spots, maps, count(d.items), count(d.objects), #d.nodes, size / 1024))
 print(("spot respawn times within 1-30 min: %.1f%%"):format(100 * respOK / math.max(1, resp)))
+local names = {}
+for name in pairs(namedSpots) do names[#names + 1] = name end
+table.sort(names)
+for _, name in ipairs(names) do
+    print(("spots in Forever zone %q: %d"):format(name, namedSpots[name]))
+end
 if fv then
     print(("Forever delta: %d mobs changed, %d added (%d without VMaNGOS coin data), %d dropped as friendly, %d extra drops on %d mobs")
         :format(fv.changed, fv.added, newMobs, fv.dropped, fv.extraDrops, extraMobs))

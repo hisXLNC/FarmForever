@@ -50,9 +50,16 @@ end
 function ns.learnMob(unit)
     if ns.call(InCombatLockdown) or inDungeon() then return end
     if not ns.call(UnitExists, unit) or ns.call(UnitPlayerControlled, unit) then return end
-    if not ns.call(UnitCanAttack, "player", unit) then return end
     local npc = ns.npcOf(ns.call(UnitGUID, unit))
     if not npc then return end
+    -- Friendly NPCs and critters aren't farm mobs. The game database can't always tell (for mobs
+    -- WoW: Forever added), so what you see in the game decides, and they're left out from then on.
+    if not ns.call(UnitCanAttack, "player", unit) or ns.call(UnitClassification, unit) == "minus" then
+        ns.db.notMobs = ns.db.notMobs or {}
+        ns.db.notMobs[npc] = true
+        return
+    end
+    if ns.db.notMobs then ns.db.notMobs[npc] = nil end
     local level = ns.call(UnitLevel, unit)
     if not level then return end
     local info = ns.db.mobs[npc] or { hp = {}, at = {} }

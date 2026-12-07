@@ -908,7 +908,9 @@ test("game database: loot tables, mob density and respawns make spots", function
                   { 1429, 3, 3, 0.35, 0.35, { 5002, 2, 300 } },
                   { 1429, 7, 7, 0.75, 0.75, { 5003, 10, 300 } },
                   { 1429, 8, 8, 0.85, 0.85, { 5004, 10, 300 } },
-                  { 1429, 5, 5, 0.55, 0.55, { 5005, 8, 300 } } } }
+                  { 1429, 5, 5, 0.55, 0.55, { 5005, 8, 300 } },
+                  { "Zone2900", 4, 4, 0.45, 0.45, { 5005, 2, 300 } },     -- a zone Forever added, by name
+                  { "Nowhere Isle", 4, 4, 0.45, 0.45, { 5005, 2, 300 } } } }
     local s = ns.stats()
     local by = {}
     for _, row in ipairs(ns.rank.spots(ns.db, ns.char, s, ns.price, {})) do by[row.key] = row end
@@ -928,6 +930,21 @@ test("game database: loot tables, mob density and respawns make spots", function
     check(new and near(new.mobs[1].perKill, ns.calc.coinGuess(30), 0.01), "a mob Forever added: usual coin, unknown drops count nothing yet")
     check(ns.rank.dataMob(5005).extra[1] == 4306 and new.mobs[1].th.ttk > 0, "its Forever drops are known, and its health guessed")
     check(new.spawns == ns.rank.NEW_MOB_SPAWNS and new.mobs[1].rough, "sightings of a new mob count as a few spawns, marked rough: " .. tostring(new.spawns))
+    check(by["2900:4:4"] and by["2900:4:4"].spawns == 2, "a zone named in the database is found on the game's map list")
+    -- Seen in the game to be friendly: no longer a farm spot.
+    W.unit.mouseover = { guid = "Creature-0-1-2-3-5005-0000BBB", level = 30, name = "Forever Raider", cls = "normal", hp = 900 }
+    local canAttack = UnitCanAttack
+    UnitCanAttack = function() return false end
+    ns.learnMob("mouseover")
+    UnitCanAttack = canAttack
+    W.unit.mouseover = nil
+    local still
+    for _, row in ipairs(ns.rank.spots(ns.db, ns.char, s, ns.price, {})) do if row.key == "1429:5:5" then still = row end end
+    check(ns.db.notMobs[5005] and not still, "a mob seen to be friendly is left out")
+    ns.db.notMobs = nil
+    local n = 0
+    for _, r in pairs(by) do if r.spawns then n = n + 1 end end
+    check(n == 4, "a zone this client doesn't have is left out: " .. n)
     -- The auction house moves the ranking: Silk on the AH at 2g makes the boars worth more.
     local before = dense.theory
     ns.prices.record(4306, 20000, time(), 50)
@@ -1019,7 +1036,7 @@ test("the real game database loads and gives sensible spots", function()
     local bad
     for _, sp in ipairs(D.spots) do
         local list = sp[6]
-        if not (sp[1] > 0 and sp[2] >= 0 and sp[2] < 10 and sp[3] >= 0 and sp[3] < 10 and #list % 3 == 0) then bad = bad or "spot" end
+        if not ((type(sp[1]) == "string" or sp[1] > 0) and sp[2] >= 0 and sp[2] < 10 and sp[3] >= 0 and sp[3] < 10 and #list % 3 == 0) then bad = bad or "spot" end
         for i = 1, #list, 3 do
             local m = D.mobs[list[i]]
             if not m or not m[3] or list[i + 1] <= 0 or list[i + 2] <= 0 then bad = bad or ("mob " .. list[i]) end

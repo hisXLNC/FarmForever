@@ -155,13 +155,16 @@ function G.spots(db, char, me, price, opts)
     -- Every node on the map, from the game database.
     local data = ns.data
     for _, n in ipairs(data and data.nodes or {}) do
-        local s = spot(n[1], n[2], n[3])
-        s.mx, s.my = n[4], n[5]
-        s.spawns = {}
-        local list = n[6]
-        for i = 1, #list, 3 do
-            s.spawns[#s.spawns + 1] = { obj = list[i], count = list[i + 1], respawn = list[i + 2] }
-            s.objs[list[i]] = s.objs[list[i]] or 0
+        local map = ns.dataMap(n[1])
+        if map then
+            local s = spot(map, n[2], n[3])
+            s.mx, s.my = n[4], n[5]
+            s.spawns = {}
+            local list = n[6]
+            for i = 1, #list, 3 do
+                s.spawns[#s.spawns + 1] = { obj = list[i], count = list[i + 1], respawn = list[i + 2] }
+                s.objs[list[i]] = s.objs[list[i]] or 0
+            end
         end
     end
 

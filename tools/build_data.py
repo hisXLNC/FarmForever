@@ -149,6 +149,7 @@ QUESTIEDB_PATHS = [
     "/src/meta/npcMeta.lua",
     "/src/meta/itemMeta.lua",
     "/src/meta/objectMeta.lua",
+    "/support/Forever/Zones/areaIdToUiMapId.lua",   # Forever-only zones and their names
     "/src/corrections/Forever/generated/foreverBaseNpc.lua",
     "/src/corrections/Forever/generated/foreverBaseItem.lua",
     "/src/corrections/Forever/generated/foreverBaseObject.lua",
@@ -520,6 +521,30 @@ def load_forever_delta(qdb):
     return ops
 
 
+def load_new_zones(qdb, known_ui):
+    """Forever AreaIDs whose map has no Classic uiMapID: {areaID: zone name}.
+
+    QuestieDB's support/Forever/Zones/areaIdToUiMapId.lua maps every Forever AreaID to its
+    uiMapID; the DBC zone name is only in each line's comment ("[16593] = 2521, -- Zephras
+    Isle"), so the names are read from the text. Sub-areas ("X -> Parent") take the parent's
+    name; dungeon areas and the continent/world maps are skipped."""
+    path = os.path.join(qdb, "support/Forever/Zones/areaIdToUiMapId.lua")
+    rows = re.findall(r"^\s*\[(\d+)\]\s*=\s*(\d+),\s*--\s*(.+?)\s*$", open(path, encoding="utf-8").read(), re.M)
+    ui_name = {}
+    for area, ui, comment in rows:
+        if "->" not in comment and "dungeon" not in comment.lower() and "Synthetic" not in comment:
+            ui_name.setdefault(int(ui), comment)
+    out = {}
+    for area, ui, comment in rows:
+        ui = int(ui)
+        if ui in known_ui or ui in (0, 947, 1414, 1415) or ui not in ui_name:
+            continue
+        if "dungeon" in comment.lower():
+            continue
+        out[int(area)] = ui_name[ui]
+    return out
+
+
 def spawn_points(spawns):
     """{zoneID: {1: {1: x, 2: y}}} -> [(zoneID, x/100, y/100)]"""
     out = []
@@ -541,7 +566,9 @@ class Maps:
         self.zones = []           # (uiMapID, mapID, areaID, left, right, top, bottom)
         self.by_area = {}
         self.by_ui = {}
+        self.all_ui = set()       # every Classic frame, battlegrounds included
         for t in conv["geometry"]["transforms"]:
+            self.all_ui.add(t["ui_map_id"])
             if t["map_id"] not in (0, 1):
                 continue          # battlegrounds
             b = t["target_bounds"]
@@ -743,7 +770,7 @@ def main():
         for e in ids[::step][:10]:
             m = result["mobs"][e]
             log("example %s: %d %s, levels %d-%d, rank %d, maps %s" % (
-                kind, e, m[0], m[1], m[2], m[3], ",".join(str(x) for x in sorted(maps_of[e]))))
+                kind, e, m[0], m[1], m[2], m[3], ",".join(sorted(str(x) for x in maps_of[e]))))
 
 
 def extract(db, src):
@@ -895,6 +922,15 @@ def extract(db, src):
 
     # ---- creature spawns
     event_c = {int(g) for g, ev in db.query("SELECT guid, event FROM game_event_creature") if int(ev) > 0}
+    # Event mobs: every VMaNGOS spawn of the creature belongs to a game event (holidays etc.).
+    spawn_kinds = collections.defaultdict(set)
+    for row in db.query("SELECT guid, id, id2, id3, id4, id5 FROM creature "
+                        "WHERE patch_min <= %d AND patch_max >= %d" % (PATCH, PATCH)):
+        for i in row[1:6]:
+            if int(i):
+                spawn_kinds[int(i)].add(int(row[0]) in event_c)
+    event_only = {i for i, k in spawn_kinds.items() if k == {True}}
+    event_names = {ct[i][2].lower() for i in event_only if i in ct}
     placed = []                              # [npc, weight, respawn, uiMap, x, y]
     for row in db.query("SELECT guid, id, id2, id3, id4, id5, map, position_x, position_y, "
                         "spawntimesecsmin, spawntimesecsmax, spawn_flags FROM creature "
@@ -944,6 +980,7 @@ def extract(db, src):
     vm_output = {p[0] for p in placed}           # mobs that had open-world spawns before the delta
     forever = collections.Counter()
     changed, added, dropped = set(), set(), set()
+    half_level, event_hits = [], []
     unmapped = collections.Counter()
 
     def delta_record(base, ops):
@@ -956,14 +993,19 @@ def extract(db, src):
                 rec[field] = value
         return rec, spawn_ops
 
+    new_zones = load_new_zones(src["qdb"], maps.all_ui)
+    log("Forever-only zones:", sorted(set(new_zones.values())))
+
     def to_ui(points):
+        """Delta points -> (uiMapID or new-zone name, x, y)."""
         out = []
         for zone, x, y in points:
             z = maps.by_area.get(zone)
-            if z is None or not (0 <= x <= 1 and 0 <= y <= 1):
+            key = z[0] if z else new_zones.get(zone)
+            if key is None or not (0 <= x <= 1 and 0 <= y <= 1):
                 unmapped[zone] += 1
                 continue
-            out.append((z[0], x, y))
+            out.append((key, x, y))
         return out
 
     def apply_spawn_ops(current, spawn_ops, weight, resp):
@@ -1001,14 +1043,24 @@ def extract(db, src):
                 if npc in vm_output:
                     dropped.add(npc)
                 continue
+            if npc in event_only and spawn_ops:
+                event_hits.append((npc, m["name"], "delta spawns ignored"))
+                spawn_ops = []                # holiday/event mob: stays out entirely
             before = (m["name"], m["lmin"], m["lmax"], m["rank"])
             if isinstance(rec.get("name"), str) and rec["name"]:
                 m["name"] = rec["name"]
-            if isinstance(rec.get("minLevel"), int) and rec["minLevel"] > 0:
-                m["lmin"] = rec["minLevel"]
-            if isinstance(rec.get("maxLevel"), int) and rec["maxLevel"] > 0:
-                m["lmax"] = rec["maxLevel"]
-            m["lmax"] = max(m["lmax"], m["lmin"])
+            new_min = rec["minLevel"] if isinstance(rec.get("minLevel"), int) and rec["minLevel"] > 0 else None
+            new_max = rec["maxLevel"] if isinstance(rec.get("maxLevel"), int) and rec["maxLevel"] > 0 else None
+            lmin, lmax = new_min or m["lmin"], new_max or m["lmax"]
+            if (new_min is None) != (new_max is None):
+                # Only one end changed: distrust it when it stretches the range past 5 levels
+                # or moves that end more than 10 levels (e.g. Broken Tooth 37-60).
+                moved = abs((new_min or 0) - m["lmin"]) if new_min else abs(new_max - m["lmax"])
+                if max(lmin, lmax) - min(lmin, lmax) > 5 or moved > 10:
+                    half_level.append((npc, m["name"], "%d-%d" % (m["lmin"], m["lmax"]),
+                                       "min %d" % new_min if new_min else "max %d" % new_max))
+                    lmin, lmax = m["lmin"], m["lmax"]
+            m["lmin"], m["lmax"] = lmin, max(lmin, lmax)
             if isinstance(rec.get("rank"), int):
                 m["rank"] = rec["rank"]
             if m["rank"] not in KEEP_RANKS or m["lmax"] > MAX_LEVEL:
@@ -1046,17 +1098,20 @@ def extract(db, src):
             if nm and nm not in kept_names and excluded_names.get(nm, set()) & TOWN:
                 forever["new: same name as a VMaNGOS town NPC"] += 1
                 continue
+            if nm and nm in event_names:
+                event_hits.append((npc, rec.get("name"), "new mob with an event mob's name dropped"))
+                continue
             rank = rec.get("rank") if isinstance(rec.get("rank"), int) else 0
             if rank not in KEEP_RANKS or lmax > MAX_LEVEL:
                 forever["new: boss or over level %d" % MAX_LEVEL] += 1
                 continue
             pts = apply_spawn_ops([(ui, x, y, 1.0, 300.0) for ui, x, y in to_ui(spawn_points(base.get("spawns")))],
                                   spawn_ops, 1.0, 300.0)
-            pts = sorted(set(pts))            # Questie lists can repeat a point
+            pts = sorted(set(pts), key=lambda p: (str(p[0]), p[1], p[2]))           # Questie lists can repeat a point
             if not pts:
                 forever["new: no spawns on a known map"] += 1
                 continue
-            if all(p[0] in CITIES for p in pts):
+            if all(isinstance(p[0], int) and p[0] in CITIES for p in pts):
                 forever["new: only in capital cities"] += 1
                 continue
             mobs[npc] = dict(name=rec.get("name") or "NPC %d" % npc, lmin=lmin, lmax=lmax, rank=rank,
@@ -1068,6 +1123,10 @@ def extract(db, src):
               for ui, x, y, w, resp in lst]
     log("Forever delta: changed %d, added %d, dropped as friendly/flagged %d; %s; unmapped spawn zones %s"
         % (len(changed), len(added), len(dropped), dict(forever), dict(unmapped.most_common(8))))
+    for h in half_level:
+        log("half-changed levels ignored: %d %s (VMaNGOS %s, delta %s)" % h)
+    for h in event_hits:
+        log("event mob: %d %s: %s" % h)
 
     spawns = collections.defaultdict(list)   # (ui, cx, cy) -> [(npc, weight, respawn, x, y)]
     for npc, w, resp, ui, x, y in placed:
@@ -1076,7 +1135,7 @@ def extract(db, src):
 
     spots = []
     used_mobs = set()
-    for (ui, cx, cy), lst in sorted(spawns.items()):
+    for (ui, cx, cy), lst in sorted(spawns.items(), key=lambda kv: (isinstance(kv[0][0], str), str(kv[0][0]) if isinstance(kv[0][0], str) else kv[0][0], kv[0][1], kv[0][2])):
         total = sum(s[1] for s in lst)
         if total < SPOT_MIN_SPAWNS - 1e-9:
             continue
@@ -1305,7 +1364,7 @@ def extract(db, src):
             cx, cy = min(GRID - 1, max(0, int(x * GRID))), min(GRID - 1, max(0, int(y * GRID)))
             gspawns[(ui, cx, cy)].append((oid, w, resp, x, y))
     nodes, used_objects = [], set()
-    for (ui, cx, cy), lst in sorted(gspawns.items()):
+    for (ui, cx, cy), lst in sorted(gspawns.items(), key=lambda kv: (isinstance(kv[0][0], str), str(kv[0][0]) if isinstance(kv[0][0], str) else kv[0][0], kv[0][1], kv[0][2])):
         total = sum(s[1] for s in lst)
         if total <= 0:
             continue
@@ -1376,7 +1435,8 @@ def write_lua(res, src, out):
     L.append("-- items[id] = { name, quality, sellPrice, bonding }  (Forever-only items: quality 1, price 0)")
     L.append("-- mobs[id] = { name, minLevel, maxLevel, rank, healthAtMaxLevel|nil, minCoin|nil, maxCoin|nil,")
     L.append("--              worldDropValue, loot, skinning|nil, extraDrops|nil }  (extraDrops: Forever drops, chance unknown)")
-    L.append("-- spots[i] = { uiMapID, cellX, cellY, meanX, meanY, { npcID, spawnCount, respawnSec, ... } }")
+    L.append("-- spots[i] = { uiMapID or zoneName, cellX, cellY, meanX, meanY, { npcID, spawnCount, respawnSec, ... } }")
+    L.append("--   (zoneName: a zone Forever added that has no Classic uiMapID, e.g. \"Zephras Isle\"; resolve in game)")
     L.append("local _, ns = ...")
     L.append("ns.data = {")
     L.append('  built = "%s",' % built)
@@ -1400,8 +1460,9 @@ def write_lua(res, src, out):
     L.append("  },")
     L.append("  spots = {")
     triple = lambda t: (str(t[0]), num(t[1]), str(int(round(t[2]))))
+    mapkey = lambda ui: lstr(ui) if isinstance(ui, str) else str(ui)
     for ui, cx, cy, mx, my, lst in res["spots"]:
-        L.append("{%d,%d,%d,%s,%s,%s}," % (ui, cx, cy, num(mx, 4), num(my, 4), flat(lst, triple)))
+        L.append("{%s,%d,%d,%s,%s,%s}," % (mapkey(ui), cx, cy, num(mx, 4), num(my, 4), flat(lst, triple)))
     L.append("  },")
     L.append("  objects = {")
     for o, (name, prof, skill, lst) in sorted(res["objects"].items()):
@@ -1410,7 +1471,7 @@ def write_lua(res, src, out):
     L.append("  nodes = {")
     triple3 = lambda t: (str(t[0]), num(t[1], 3), str(int(round(t[2]))))
     for ui, cx, cy, mx, my, lst in res["nodes"]:
-        L.append("{%d,%d,%d,%s,%s,%s}," % (ui, cx, cy, num(mx, 4), num(my, 4), flat(lst, triple3)))
+        L.append("{%s,%d,%d,%s,%s,%s}," % (mapkey(ui), cx, cy, num(mx, 4), num(my, 4), flat(lst, triple3)))
     L.append("  },")
     L.append("}")
     text = "\n".join(L) + "\n"
