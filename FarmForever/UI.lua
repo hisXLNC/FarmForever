@@ -34,6 +34,7 @@ end
 local SPOT_COLS = {
     { key = "place", title = "Place", w = 190 },
     { key = "mobs", title = "Mobs", w = 150 },
+    { key = "drops", title = "Main drops", w = 230, tip = "The items that make most of the money here, with what each sells for on the auction house now (from your scan, other players' scans, TradeSkillMaster or Auctionator, whichever is newest). Grey prices are vendor prices: no auction house price is known yet, or the vendor pays more. Hover a row for drop chances and price trends." },
     { key = "worth", title = "Expected", w = 120, sort = true, tip = "The best guess of what you'll make an hour here, and what the list is ranked by.\n\nUntil someone has farmed here it's the same as 'By your stats' (marked 'stats'). Once you or players like you farm here, it moves towards what was actually made: the more time farmed, the more the real results count, and your own time counts double. The trip there is allowed for when Polestar can time it." },
     { key = "trip", title = "Trip", w = 60, tip = "How long it takes to get there from where you are, by Polestar's travel planner (flight paths and boats included). Needs Polestar." },
     { key = "theory", title = "By your stats", w = 95, sort = true, tip = "Worked out from your character alone: how fast your level, gear and spec should kill these mobs, how much resting that needs, the time to loot and walk to the next one, and what they drop at today's prices. Never changes because of what anyone actually made." },
@@ -74,6 +75,34 @@ local function place(row)
 end
 
 local GUIDE = "|cff66bbff"
+
+-- shortName is an item's name, cut down to fit beside its price.
+local function shortName(id, max)
+    local name = ns.itemName(id)
+    local color, plain = name:match("^(|c%x%x%x%x%x%x%x%x)(.-)|r$")
+    plain = plain or name
+    if #plain > max then plain = plain:sub(1, max - 1) .. "." end
+    return color and (color .. plain .. "|r") or plain
+end
+
+-- priceText is an item's price: white when it's an auction house price, grey for vendor.
+local function priceText(id)
+    local p = ns.price(id)
+    local ah = not ns.db.settings.vendorOnly and ns.prices.auctionPrice(id)
+    if ah and ah >= p then return "|cffffffff" .. C.money(p) .. "|r" end
+    return "|cff999999" .. C.money(p) .. "|r"
+end
+
+-- dropsText lists a spot's main drops with their prices, as many as fit.
+local function dropsText(row)
+    if not row.main or #row.main == 0 then return "|cff777777coin only|r" end
+    local parts = {}
+    for i = 1, math.min(2, #row.main) do
+        local d = row.main[i]
+        parts[#parts + 1] = shortName(d.id, #row.main == 1 and 22 or 12) .. " " .. priceText(d.id)
+    end
+    return table.concat(parts, ", ")
+end
 
 -- farmText names what a guide spot is farmed for.
 local function farmText(g)
@@ -148,7 +177,10 @@ local function spotTooltip(owner, row)
             local move = ""
             if d.dp then move = (" %s%+d%%|r"):format(d.dp < -0.05 and "|cffff5555" or d.dp > 0.05 and "|cff55dd55" or "|cffaaaaaa", d.dp * 100) end
             if d.dn and d.dn >= 0.25 then move = move .. (" |cffffaa33%d%% more for sale|r"):format(d.dn * 100) end
-            GameTooltip:AddDoubleLine("  " .. ns.itemName(d.id), C.money(ns.price(d.id)) .. move, 1, 1, 1, 0.8, 0.8, 0.8)
+            local _, _, from = ns.prices.auctionPrice(d.id)
+            local chance = d.per and (" |cffaaaaaa%s a kill|r"):format(d.per >= 1 and ("%.1f"):format(d.per) or (math.floor(d.per * 100 + 0.5) .. "%")) or ""
+            GameTooltip:AddDoubleLine("  " .. ns.itemName(d.id) .. chance,
+                priceText(d.id) .. " |cff888888" .. ((not ns.db.settings.vendorOnly and from) or "vendor") .. "|r" .. move, 1, 1, 1, 0.8, 0.8, 0.8)
         end
         GameTooltip:AddLine("Price changes are against the week before, from your auction house scans.", 0.6, 0.6, 0.6, true)
     end
@@ -217,7 +249,7 @@ local function setRow(r, row)
             (row.minutes or row.playerMinutes) and (math.floor((row.minutes or row.playerMinutes) + 0.5) .. " min") or "",
             row.solo > 0 and "|cff55dd55done solo|r" or "" }
     else
-        texts = { place(row), mobsText(row), "|cffffd100" .. gph(row.expected) .. "|r" .. ((row.you or row.players) and "" or " |cff888888stats|r"), trip(row.trip), gph(row.theory), gph(row.you),
+        texts = { place(row), mobsText(row), dropsText(row), "|cffffd100" .. gph(row.expected) .. "|r" .. ((row.you or row.players) and "" or " |cff888888stats|r"), trip(row.trip), gph(row.theory), gph(row.you),
             row.players and (gph(row.players) .. " |cffaaaaaa(" .. row.playersN .. ")|r") or gph(nil),
             COLOR[row.status] .. (row.status == "ok" and "safe" or row.status == "risky" and "risky" or "can't") .. "|r"
                 .. (row.over and " |cffffaa33over-farmed|r" or (row.busy or 0) > 0 and " |cffffaa33busy|r" or "") }
@@ -354,6 +386,8 @@ function ns.refreshSoon()
         ns.refresh()
     end)
 end
+
+ns._ui = { dropsText = dropsText } -- for tests
 
 -- Building the window ---------------------------------------------------------------------------
 

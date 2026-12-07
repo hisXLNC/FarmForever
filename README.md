@@ -8,6 +8,7 @@ For every farm spot it shows an estimate, and the three numbers it's made from:
 
 | | What it means |
 |---|---|
+| **Main drops** | The items that make most of the money there, each with its auction house price now (grey when only a vendor price is known). Hover the spot for how often each drops, where its price comes from, and how the price moved this week. |
 | **Expected** | The best guess of what you'll make an hour, and what the list is ranked by. Until someone has farmed a spot, it's the same as *By your stats* (marked *stats*). After that it moves towards what you and players like you actually made, the more time is spent farming there. |
 | **By your stats** | Worked out from your character alone: how fast your level, gear and spec should kill the mobs there, resting, looting and walking time, and what they drop at current auction house prices. |
 | **You made** | What you actually made an hour there, at about your current level. |

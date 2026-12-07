@@ -664,6 +664,33 @@ test("farm spots for another level", function()
     check(ns.stats().level == 30, "the overlay still uses your own level")
 end)
 
+test("farm spots list their main drops with auction house prices", function()
+    local W, ns = fresh()
+    W.items[4306] = { name = "Silk Cloth", quality = 1, sell = 150 }
+    W.items[2934] = { name = "Ruined Leather Scraps", quality = 0, sell = 5 }
+    target(W, MOB, 30)
+    for i = 1, 4 do
+        kill(W, "Creature-0-1-2-3-4280-03" .. i, 15, 200, i % 2 == 0 and 4306 or 2934)
+        W.advance(12)
+    end
+    local function row()
+        for _, r in ipairs(ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, {})) do
+            if r.main and #r.main > 0 then return r end
+        end
+    end
+    local text = ns._ui.dropsText(row())
+    check(text:find("Silk Cloth |cff9999991s|r", 1, true) == 1, "silk first, at its vendor price in grey: " .. text)
+    -- After reading the auction house, silk shows its auction price in white.
+    W.replicate = { { id = 4306, count = 20, buyout = 20 * 900 } }
+    W.fire("AUCTION_HOUSE_SHOW")
+    W.advance(2)
+    W.fire("REPLICATE_ITEM_LIST_UPDATE")
+    W.advance(5)
+    text = ns._ui.dropsText(row())
+    check(text:match("Silk Cloth") and text:match("|cffffffff9s|r"), "auction price in white: " .. text)
+    check(ns._ui.dropsText({ main = {} }):match("coin only"), "coin-only spots say so")
+end)
+
 test("settings from an older version gain new options", function()
     package.loaded.wow = nil
     FarmForeverDB = { schema = 1, settings = { share = false } }
