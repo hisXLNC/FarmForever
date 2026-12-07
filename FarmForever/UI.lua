@@ -4,17 +4,18 @@ local _, ns = ...
 local C = ns.calc
 
 local ROWS, ROW_H = 13, 22
-local W, H = 780, 470
+local W, H = 840, 470
 local frame, rows, header, scroll, tabs, unsafeBox, emptyText = nil, {}, {}, 0, {}, nil, nil
 local data = {}
 
 local SPOT_COLS = {
-    { key = "place", title = "Place", w = 200 },
-    { key = "mobs", title = "Mobs", w = 190 },
+    { key = "place", title = "Place", w = 190 },
+    { key = "mobs", title = "Mobs", w = 170 },
+    { key = "expected", title = "Estimate", w = 90, sort = true, tip = "What you can expect to make an hour here. It starts from what you should make, and moves towards what you and players like you actually made, the more time you spend farming here." },
     { key = "theory", title = "Should make", w = 90, sort = true, tip = "What you should make an hour, from how fast your level, gear and spec should kill these mobs, and what they drop at today's prices." },
     { key = "you", title = "You made", w = 80, sort = true, tip = "What you actually made an hour here, at about your current level." },
     { key = "players", title = "Players like you", w = 110, sort = true, tip = "What players of about your level and gear made an hour here (the middle of them)." },
-    { key = "status", title = "", w = 80 },
+    { key = "status", title = "", w = 70 },
 }
 local DUNGEON_COLS = {
     { key = "name", title = "Dungeon", w = 230 },
@@ -118,11 +119,11 @@ local function setRow(r, row)
             (row.minutes or row.playerMinutes) and (math.floor((row.minutes or row.playerMinutes) + 0.5) .. " min") or "",
             row.solo > 0 and "|cff55dd55done solo|r" or "" }
     else
-        texts = { place(row), mobsText(row), gph(row.theory), gph(row.you),
+        texts = { place(row), mobsText(row), "|cffffd100" .. gph(row.expected) .. "|r", gph(row.theory), gph(row.you),
             row.players and (gph(row.players) .. " |cffaaaaaa(" .. row.playersN .. ")|r") or gph(nil),
             COLOR[row.status] .. (row.status == "ok" and "good" or row.status == "risky" and "risky" or "can't") .. "|r" }
     end
-    for i, t in ipairs(texts) do r.cells[i]:SetText(t) end
+    for i, c in ipairs(r.cells) do c:SetText(texts[i] or "") end
     r:Show()
 end
 
@@ -132,7 +133,7 @@ local function layoutColumns()
         header[i]:ClearAllPoints()
         header[i]:SetPoint("TOPLEFT", frame, "TOPLEFT", x, -112)
         header[i]:SetSize(col.w, 18)
-        header[i].text:SetText(col.title .. ((ns.db.settings.sort == col.key and col.sort) and " v" or ""))
+        header[i].text:SetText(col.title .. (((ns.db.settings.sort or "expected") == col.key and col.sort) and " v" or ""))
         header[i].col = col
         header[i]:Show()
         for _, r in ipairs(rows) do

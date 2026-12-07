@@ -4,13 +4,16 @@
 
 A World of Warcraft: Forever addon that finds where **your** character makes the most gold per hour. It takes your level, gear, stats and spec into account, and leaves out places you can't farm. It works entirely in the game: there's no app to install.
 
-For every farm spot it shows three numbers:
+For every farm spot it shows an estimate, and the three numbers it's made from:
 
 | | What it means |
 |---|---|
+| **Estimate** | What you can expect to make an hour. It starts from *should make*, and moves towards what you and players like you actually made, the more time is spent farming there. |
 | **Should make** | What you should make an hour. It's based on how fast your stats say you should kill the mobs there, and what they drop at current auction house prices. |
 | **You made** | What you actually made an hour there, at about your current level. |
 | **Players like you** | What other FarmForever players of about your level and gear made there (the middle figure of them). |
+
+You don't have to kill or loot anything to get an estimate. Spots are found from the mobs you see: their nameplates as you pass by, and mobs you hover over or target. Other players' sightings are shared too, so spots you've never been to are listed as well.
 
 Spots are hidden if you can't farm them:
 - the mobs are 3 or more levels above you
@@ -38,7 +41,7 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
 - **The overlay** is a small panel you can drag anywhere. It shows:
   - this session's gold per hour
   - your kill speed compared with what it should be
-  - how the spot you're at compares
+  - the estimate for the spot you're at, and how you're doing against it
   - a better spot nearby, if there is one
 
   Right-click the overlay for options.
@@ -58,6 +61,12 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
 
 It compares that with the mob's health (from targeting it), its level and whether it's an elite. That gives how long a kill should take, how much health it costs you (after your armor), and how long you'd rest between kills. Add the time you spend looting and walking to the next mob, and you get kills per hour. Kills per hour times what a kill is worth is what you should make. Under **Settings**, you can change the looting and walking time.
 
+**Finding spots.** Whenever a mob's nameplate shows up, or you hover over or target a mob, out of combat, FarmForever notes the mob's level, health and kind, and the spot you're at. Each map is split into a 10 by 10 grid of spots. Enemy nameplates need to be switched on (press V) for this to work as you ride around.
+
+Until someone loots a mob, its value per kill is a guess from its level. The tooltip says when that's the case.
+
+**The estimate.** *Should make* counts as half an hour of farming. *Players like you* counts for the time they spent there, up to 4 hours. Your own time there counts double, since it's you. The estimate is the average of the three, weighted by those times. So it starts from your stats, and the more anyone farms a spot, the more it reflects what was really made there.
+
 **Measuring.** WoW: Forever, like Midnight, doesn't let addons read the combat log, so FarmForever measures from what it can see:
 - **Kills** are the corpses you loot.
 - **Kill time** is your time in combat. If you loot several corpses after one fight, the fight's time is split between them.
@@ -71,6 +80,7 @@ If several sources have a price, the newest one wins: your own scan, prices othe
 
 **Sharing.** Each player's copy of the addon shares, over a hidden chat channel (and your guild):
 - per mob and spot: kills, kill and farming time, coin and drops, plus deaths, along with the player's level, item level and class
+- mobs they've seen and where: level, health and kind
 - dungeon runs
 - auction house prices for the items mobs drop
 
@@ -87,6 +97,8 @@ lua5.1 tests/run.lua
 ```
 
 `tests/wow.lua` is a small stand-in for the game. The tests play scenes through the addon:
+- finding spots from nameplates, without killing anything
+- the estimate moving towards real results
 - farming and looting
 - fights with several mobs
 - deaths and dungeon runs

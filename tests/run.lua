@@ -340,7 +340,8 @@ test("window, overlay and settings open and fill in", function()
     local lines = ns.overlayLines()
     check(lines[1]:match("/h"), "overlay shows gold per hour: " .. lines[1])
     check(lines[2]:match("5 kills, %d+s each") and lines[2]:match("should be"), "overlay compares kill speed: " .. tostring(lines[2]))
-    check(lines[3] and lines[3]:match("^Here: should make"), "overlay shows this spot: " .. tostring(lines[3]))
+    check(lines[3] and lines[3]:match("^Here: estimate .+/h, you .*[+-]%d+%%"), "overlay compares you with the estimate: " .. tostring(lines[3]))
+    check(lines[4] and lines[4]:match("should %d"), "overlay shows what the estimate is made of: " .. tostring(lines[4]))
     SlashCmdList.FARMFOREVER("overlay")
     check(not FarmForeverOverlay:IsShown() and ns.db.settings.overlay == false, "overlay hides")
     SlashCmdList.FARMFOREVER("settings")
@@ -349,6 +350,74 @@ test("window, overlay and settings open and fill in", function()
     check(ns.session() == nil and ns.char.lastSession, "session ends after 5 quiet minutes")
     check(ns.overlayLines()[1]:match("start a session"), "overlay says how to start")
     SlashCmdList.FARMFOREVER("help")
+end)
+
+test("spots are found and estimated without killing or looting", function()
+    local W, ns = fresh()
+    -- Riding past: a mob's nameplate shows up. Nothing is targeted, killed or looted.
+    W.unit.nameplate3 = { guid = "Creature-0-1-2-3-4281-0000BBB", level = 30, name = "Ashwing", cls = "normal", hp = 1200 }
+    W.fire("NAME_PLATE_UNIT_ADDED", "nameplate3")
+    local mob = ns.db.mobs[4281]
+    check(mob and mob.name == "Ashwing" and mob.hp[30] == 1200, "learned the mob from its nameplate")
+    local rows = ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, {})
+    local row = rows[1]
+    check(row and row.key == "1429:4:6", "its spot is listed: " .. tostring(row and row.key))
+    check(row and row.theory > 0 and near(row.expected, row.theory), "estimated from your stats alone")
+    check(row and not row.you and not row.players, "nothing made there yet")
+    -- Nameplates seen in combat or on friendly units are left alone.
+    W.unit.nameplate4 = { guid = "Creature-0-1-2-3-4282-0000CCC", level = 30, name = "Busy", hp = 900 }
+    W.combat = true
+    W.fire("NAME_PLATE_UNIT_ADDED", "nameplate4")
+    W.combat = false
+    check(not ns.db.mobs[4282], "not learned in combat")
+end)
+
+test("sharing: mobs seen are shared, so others get estimates too", function()
+    local W, ns = fresh()
+    W.unit.nameplate1 = { guid = "Creature-0-1-2-3-4281-0000BBB", level = 31, name = "Ashwing", cls = "normal", hp = 1250 }
+    W.fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
+    local lines, found = ns.share.outgoing(false), nil
+    for _, l in ipairs(lines) do if l:match("^S|") then found = l end end
+    check(found == "S|4281|1429|4|6|31|31|normal|1250|Ashwing", "sighting encoded: " .. tostring(found))
+    -- Only new sightings go out with the regular updates.
+    ns.char.sharedAt = time() + 1
+    for _, l in ipairs(ns.share.outgoing(true)) do check(not l:match("^S|"), "old sighting not sent again") end
+    -- Someone else's copy, who never saw it, gets a spot to farm.
+    ns.db.mobs = {}
+    check(ns.share.decode("Other-TestRealm", found), "sighting read")
+    local m = ns.db.mobs[4281]
+    check(m and m.heard and m.hp[31] == 1250 and m.at["1429:4:6"], "mob learned from someone else's sighting")
+    local rows = ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, {})
+    check(rows[1] and rows[1].key == "1429:4:6" and rows[1].expected > 0, "and it's estimated")
+    -- What you saw yourself isn't overwritten, and heard mobs aren't passed on as seen.
+    check(#ns.share.outgoing(false) == 0 or not ns.share.outgoing(false)[1]:match("^S|"), "heard sightings aren't shared on")
+    local S = ns.share
+    check(not S.decode("X-R", "S|4281|1429|12|6|31|31|normal|1250|Mob"), "spot outside the map")
+    check(not S.decode("X-R", "S|4281|1429|4|6|31|300|normal|1250|Mob"), "impossible level")
+    check(not S.decode("X-R", "S|4281|1429|4|6|31|31|boss|1250|Mob"), "unknown kind of mob")
+    check(not S.decode("X-R", "S|0|1429|4|6|31|31|normal|1250|Mob"), "no such mob")
+end)
+
+test("the estimate moves from theory towards what's really made", function()
+    local C
+    do local _, ns = fresh() C = ns.calc end
+    check(C.estimate(1000, nil, 0, nil, 0) == 1000, "no farming yet: theory")
+    check(near(C.estimate(1000, 2000, 1800, nil, 0), 1500), "half an hour of players: halfway")
+    check(near(C.estimate(1000, 2000, 100 * 3600, nil, 0), (1000 * 1800 + 2000 * 4 * 3600) / (1800 + 4 * 3600)), "players count at most 4 hours")
+    check(near(C.estimate(1000, nil, 0, 400, 900), 700), "15 minutes of your own: halfway")
+    check(C.estimate(1000, nil, 0, 400, 3 * 3600) < 450, "after hours of your own, mostly yours")
+    -- Farming a spot pulls its estimate towards what you made there.
+    local W, ns = fresh()
+    target(W, MOB, 30)
+    local before = ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, {})[1]
+    for i = 1, 20 do
+        kill(W, "Creature-0-1-2-3-4280-02" .. i, 15, 5000)
+        W.advance(15)
+    end
+    local after = ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, {})[1]
+    check(before and near(before.expected, before.theory), "before: theory")
+    check(after and after.you and after.expected > before.expected, "after: higher, since you made more")
+    check(after.expected > math.min(after.theory, after.you) and after.expected < math.max(after.theory, after.you), "between should-make and you-made")
 end)
 
 test("settings from an older version gain new options", function()

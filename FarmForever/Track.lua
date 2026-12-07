@@ -41,7 +41,11 @@ local function record(npc)
     return r, ns.spotKey(map, cx, cy)
 end
 
--- Learning about mobs from targeting them -------------------------------------------------
+-- Learning about mobs from seeing them --------------------------------------------------------
+--
+-- A mob is learned (its level, health, kind and where it lives) as soon as you see its
+-- nameplate, hover over it or target it, so spots are worked out without killing or
+-- looting anything. Where you saw it yourself is kept apart, in seen, to share it.
 
 function ns.learnMob(unit)
     if ns.call(InCombatLockdown) or inDungeon() then return end
@@ -63,7 +67,12 @@ function ns.learnMob(unit)
         info.hp[level] = math.max(info.hp[level] or 0, hp)
     end
     local map, cx, cy = ns.whereAmI()
-    if map then info.at[ns.spotKey(map, cx, cy)] = time() end
+    if map then
+        local key = ns.spotKey(map, cx, cy)
+        info.at[key] = time()
+        info.seen = info.seen or {}
+        info.seen[key] = time()
+    end
     info.t = time()
 end
 
@@ -272,6 +281,7 @@ ns.on("GROUP_ROSTER_UPDATE", function() if ns.run then checkInstance() end end)
 
 ns.on("PLAYER_TARGET_CHANGED", function() ns.learnMob("target") end)
 ns.on("UPDATE_MOUSEOVER_UNIT", function() ns.learnMob("mouseover") end)
+ns.on("NAME_PLATE_UNIT_ADDED", function(unit) if unit then ns.learnMob(unit) end end)
 ns.on("PLAYER_LEVEL_UP", function() C_Timer.After(2, function() ns.readStats() end) end)
 ns.on("PLAYER_EQUIPMENT_CHANGED", function() C_Timer.After(1, function() ns.readStats() end) end)
 

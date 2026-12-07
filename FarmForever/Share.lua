@@ -7,6 +7,7 @@
 --   H|version                         hello: someone logged in, send them what you have
 --   M|npc|plvl|ilvl|class|map|cx|cy|kills|combat|farm|coin|deaths|min|max|cls|hp|name
 --   I|npc|plvl|map|cx|cy|id:count,id:count,...    items dropped (follows its M)
+--   S|npc|map|cx|cy|min|max|cls|hp|name           a mob you saw there, without killing it
 --   D|iid|plvl|ilvl|size|runs|sec|coin|kills|name  dungeon runs
 --   J|iid|plvl|size|id:count,...                  items from those runs (follows its D)
 --   P|realm-faction|time|id:copper,...            your auction house prices for things mobs drop
@@ -58,6 +59,15 @@ function S.encodeRecord(r, class, mob)
     return out
 end
 
+function S.encodeSighting(npc, mob, key)
+    local map, cx, cy = key:match("^(%d+):(%d+):(%d+)$")
+    if not map then return end
+    local hp = 0
+    if mob.hp and mob.max and mob.hp[mob.max] then hp = mob.hp[mob.max] end
+    local name = (mob.name or ""):gsub("|", "")
+    return table.concat({ "S", npc, map, cx, cy, mob.min or 0, mob.max or 0, mob.cls or "", int(hp), name }, "|"):sub(1, MAX)
+end
+
 function S.encodeRun(a, class)
     local name = (a.name or ""):gsub("|", "")
     local line = table.concat({ "D", a.iid, a.plvl, int(a.ilvl), a.size, a.runs, int(a.sec), int(a.coin), a.kills or 0,
@@ -77,6 +87,23 @@ local function crowdOf(sender, now)
     end
     c.t = now or time()
     return c
+end
+
+-- heardMob learns about a mob from another player, without overriding what you saw yourself.
+local function heardMob(npc, map, cx, cy, mmin, mmax, cls, hp, name, now)
+    if mmax == 0 or not (CLS[cls] or cls == "") then return end
+    local info = ns.db.mobs[npc]
+    if not info then
+        info = { hp = {}, at = {}, name = name ~= "" and name or nil, min = mmin, max = mmax, cls = cls ~= "" and cls or nil, heard = true }
+        ns.db.mobs[npc] = info
+    end
+    if info.heard then
+        if hp > 0 and hp < 1e7 and mmax > 0 and not info.hp[mmax] then info.hp[mmax] = hp end
+        info.min, info.max = math.min(info.min or mmin, mmin), math.max(info.max or mmax, mmax)
+    end
+    info.at = info.at or {}
+    local key = ns.spotKey(map, cx, cy)
+    info.at[key] = info.at[key] or (now or time())
 end
 
 -- decode takes in one message from another player. It returns true when the message was
@@ -107,20 +134,25 @@ function S.decode(sender, text, now)
         end
         r.t = now or time()
         c.recs[key] = r
-        -- Learn about the mob, without overriding what you saw yourself.
-        if mmax ~= 0 and (CLS[cls] or cls == "") then
-            local info = ns.db.mobs[r.npc]
-            if not info then
-                info = { hp = {}, at = {}, name = name ~= "" and name or nil, min = mmin, max = mmax, cls = cls ~= "" and cls or nil, heard = true }
-                ns.db.mobs[r.npc] = info
-            end
-            if info.heard then
-                if hp > 0 and hp < 1e7 and mmax > 0 and not info.hp[mmax] then info.hp[mmax] = hp end
-                info.min, info.max = math.min(info.min or mmin, mmin), math.max(info.max or mmax, mmax)
-            end
-            info.at = info.at or {}
-            info.at[ns.spotKey(r.map, r.cx, r.cy)] = info.at[ns.spotKey(r.map, r.cx, r.cy)] or (now or time())
+        heardMob(r.npc, r.map, r.cx, r.cy, mmin, mmax, cls, hp, name, now)
+        return true
+    elseif kind == "S" and #f >= 10 then
+        local npc, map, cx, cy = int(f[2]), int(f[3]), int(f[4]), int(f[5])
+        local mmin, mmax, cls, hp = int(f[6]), int(f[7]), f[8], int(f[9])
+        local name = table.concat({ unpack(f, 10) }, "")
+        if npc < 1 or npc > 1e7 or map < 1 or map > 1e5 then return false end
+        if cx < 0 or cx >= ns.GRID or cy < 0 or cy >= ns.GRID then return false end
+        if mmin < -1 or mmax < -1 or mmin > 100 or mmax > 100 or mmax == 0 or mmin > mmax then return false end
+        if not (CLS[cls] or cls == "") or hp < 0 or hp >= 1e7 then return false end
+        local c = crowdOf(sender, now)
+        c.seen = c.seen or {}
+        local key = npc .. ":" .. ns.spotKey(map, cx, cy)
+        if not c.seen[key] then
+            c.sightings = (c.sightings or 0) + 1
+            if c.sightings > 300 then return false end
         end
+        c.seen[key] = now or time()
+        heardMob(npc, map, cx, cy, mmin, mmax, cls, hp, name, now)
         return true
     elseif kind == "I" and #f >= 7 then
         local c = ns.db.crowd[sender]
@@ -265,6 +297,20 @@ function S.outgoing(onlyNew)
     local lines = {}
     for i = 1, math.min(#recs, 40) do
         for _, l in ipairs(S.encodeRecord(recs[i], s.class, ns.db.mobs[recs[i].npc])) do lines[#lines + 1] = l end
+    end
+    -- Mobs you saw (on your own, not heard from others), newest first, at most 60.
+    local seen = {}
+    for npc, info in pairs(ns.db.mobs) do
+        if not info.heard and info.max and info.max ~= 0 then
+            for key, t in pairs(info.seen or {}) do
+                if t > since and t > time() - 30 * 86400 then seen[#seen + 1] = { npc = npc, info = info, key = key, t = t } end
+            end
+        end
+    end
+    table.sort(seen, function(a, b) return a.t > b.t end)
+    for i = 1, math.min(#seen, 60) do
+        local l = S.encodeSighting(seen[i].npc, seen[i].info, seen[i].key)
+        if l then lines[#lines + 1] = l end
     end
     for _, a in pairs(ns.char.runs) do
         if (a.t or 0) > since then

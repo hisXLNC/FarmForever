@@ -5,6 +5,7 @@
 --            what they drop (from everyone's loot, valued at your auction house prices)
 --   you:     what you actually made there, at about your current level
 --   players: the middle figure of players like you (similar level and gear) who farmed it
+-- and the estimate blends them, moving from theory towards real results as farming time adds up.
 -- Spots you can't farm (too high, elite, too strong, too slow, people like you die there)
 -- are marked, and left out unless asked for.
 
@@ -111,19 +112,16 @@ function R.spots(db, char, me, price, opts)
             local row = { key = s.key, map = s.map, cx = s.cx, cy = s.cy, mobs = mobs, status = status, why = why,
                 theory = value / secs * 3600 }
             if s.you.farm >= 120 then row.you, row.youTime = s.you.value / s.you.farm * 3600, s.you.farm end
-            local list = {}
+            local list, playersTime = {}, 0
             for _, p in pairs(s.players) do
-                if p.farm >= 300 then list[#list + 1] = p.value / p.farm * 3600 end
+                if p.farm >= 300 then
+                    list[#list + 1] = p.value / p.farm * 3600
+                    playersTime = playersTime + p.farm
+                end
             end
-            row.playersN = #list
+            row.playersN, row.playersTime = #list, playersTime
             row.players = C.median(list)
-            if row.you and row.youTime >= 600 then
-                row.expected = row.you
-            elseif row.players then
-                row.expected = row.players
-            else
-                row.expected = row.theory
-            end
+            row.expected = C.estimate(row.theory, row.players, playersTime, row.you, row.youTime)
             if status ~= "no" or opts.showUnsafe then rows[#rows + 1] = row end
         end
     end

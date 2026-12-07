@@ -140,6 +140,23 @@ function C.similar(me, r)
     return true
 end
 
+-- estimate blends what a spot should make with what people actually made there, by how much
+-- farming each figure comes from. The should-make figure counts as half an hour of farming;
+-- players like you count for their time there (at most 4 hours); your own time counts double,
+-- since it's you. So the estimate starts from your stats and moves towards real results.
+C.THEORY_WEIGHT = 1800
+function C.estimate(theory, players, playersTime, you, youTime)
+    local sum, w = 0, 0
+    if theory then sum, w = sum + theory * C.THEORY_WEIGHT, w + C.THEORY_WEIGHT end
+    if players and playersTime and playersTime > 0 then
+        local pw = math.min(playersTime, 4 * 3600)
+        sum, w = sum + players * pw, w + pw
+    end
+    if you and youTime and youTime > 0 then sum, w = sum + you * youTime * 2, w + youTime * 2 end
+    if w == 0 then return nil end
+    return sum / w
+end
+
 function C.median(list)
     if #list == 0 then return nil end
     table.sort(list)

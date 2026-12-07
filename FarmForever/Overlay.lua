@@ -42,10 +42,12 @@ function ns.overlayLines()
         end
     end
     local s = ns.session()
+    local rate
     if s then
         local value = sessionValue(s)
         local elapsed = math.max(60, time() - s.start)
-        lines[#lines + 1] = ("%s%s/h|r  %s in %s"):format(GOOD, C.money(value / elapsed * 3600), C.money(value), duration(elapsed))
+        rate = value / elapsed * 3600
+        lines[#lines + 1] = ("%s%s/h|r  %s in %s"):format(GOOD, C.money(rate), C.money(value), duration(elapsed))
         local ttk = s.kills > 0 and s.combat / s.kills
         local should = here and here.mobs[1] and here.mobs[1].th.ttk
         local speed = ("%d kills"):format(s.kills)
@@ -61,9 +63,18 @@ function ns.overlayLines()
         lines[#lines + 1] = DIM .. "Kill and loot something to start a session.|r"
     end
     if here then
-        local parts = { "Here: should make " .. C.money(here.theory) .. "/h" }
-        if here.players then parts[#parts + 1] = "players " .. C.money(here.players) .. "/h" end
-        lines[#lines + 1] = table.concat(parts, ", ")
+        -- Your actual against the estimate for this spot.
+        local line = "Here: estimate " .. C.money(here.expected) .. "/h"
+        if rate and here.expected and here.expected > 0 then
+            local diff = (rate - here.expected) / here.expected * 100
+            local color = diff >= -10 and GOOD or (diff >= -35 and WARN or BAD)
+            line = line .. (", you %s%+d%%|r"):format(color, diff >= 0 and math.floor(diff + 0.5) or -math.floor(-diff + 0.5))
+        end
+        lines[#lines + 1] = line
+        local parts = { "should " .. C.money(here.theory) }
+        if here.players then parts[#parts + 1] = "players " .. C.money(here.players) end
+        if here.you then parts[#parts + 1] = "you before " .. C.money(here.you) end
+        lines[#lines + 1] = DIM .. table.concat(parts, ", ") .. " (per hour)|r"
         if here.status ~= "ok" then
             lines[#lines + 1] = (here.status == "no" and BAD .. "Can't farm here: " or WARN .. "Careful: ") .. (here.why or "") .. "|r"
         end
@@ -144,7 +155,7 @@ local function build()
     title:SetPoint("TOPLEFT", 8, -6)
     title:SetText("FarmForever")
     o.lines = {}
-    for i = 1, 6 do
+    for i = 1, 7 do
         local fs = o:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         fs:SetPoint("TOPLEFT", 8, -8 - i * 15)
         fs:SetWidth(254)
