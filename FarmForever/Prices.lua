@@ -18,6 +18,57 @@ ns.prices = P
 
 local cache, cachedAt = {}, 0
 local waiting = {}
+
+-- Item details (name, vendor price) the game hasn't loaded yet are asked for a few at a time,
+-- and never while a quest or gossip window is open: other addons (Polestar picking a quest
+-- reward) need the game's answers for that window's items quickly, and a queue of thousands
+-- of FarmForever's would hold theirs up. An item is asked about once a session.
+local ASK_EVERY, ASK_AT_ONCE, ASK_AFTER_WINDOW = 0.5, 10, 2
+local askQueue, askNext, askLast = {}, 1, 0 -- the queue runs from askNext to askLast
+local npcWindowAt, quietUntil = nil, 0 -- when a quest or gossip window opened; when the pause ends
+local WINDOW_MAX = 60 -- a window the game never said closed stops pausing after this
+
+local function isCached(id)
+    if not (C_Item and C_Item.IsItemDataCachedByID) then return true end -- can't tell: just read it
+    return ns.call(C_Item.IsItemDataCachedByID, id) and true or false
+end
+
+local function askLater(id)
+    if waiting[id] then return end
+    waiting[id] = true
+    askLast = askLast + 1
+    askQueue[askLast] = id
+end
+
+-- askSome sends the next few requests, unless a quest or gossip window is open (or just closed).
+function P.askSome()
+    local now = GetTime()
+    if (npcWindowAt and now - npcWindowAt < WINDOW_MAX) or now < quietUntil then return end
+    local sent = 0
+    while sent < ASK_AT_ONCE and askNext <= askLast do
+        local id = askQueue[askNext]
+        askQueue[askNext] = nil
+        askNext = askNext + 1
+        local exists = not (C_Item and C_Item.DoesItemExistByID) or ns.call(C_Item.DoesItemExistByID, id)
+        if exists ~= false and C_Item and C_Item.RequestLoadItemDataByID then
+            ns.call(C_Item.RequestLoadItemDataByID, id)
+            sent = sent + 1
+        end
+    end
+    if askNext > askLast then askQueue, askNext, askLast = {}, 1, 0 end
+end
+C_Timer.NewTicker(ASK_EVERY, P.askSome)
+
+function P.askQueued() return askLast - askNext + 1 end
+
+for _, event in ipairs({ "QUEST_DETAIL", "QUEST_PROGRESS", "QUEST_COMPLETE", "QUEST_GREETING", "GOSSIP_SHOW" }) do
+    ns.on(event, function() npcWindowAt = GetTime() end)
+end
+for _, event in ipairs({ "QUEST_FINISHED", "GOSSIP_CLOSED" }) do
+    ns.on(event, function()
+        npcWindowAt, quietUntil = nil, GetTime() + ASK_AFTER_WINDOW
+    end)
+end
 local DAY = 86400
 
 function P.realm()
@@ -47,12 +98,14 @@ end
 -- item list (Data.lua) meanwhile.
 local function itemInfo(id)
     local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
-    local name, _, quality, _, _, _, _, _, _, _, sellPrice, classID, _, bindType = ns.call(get, id)
+    -- Reading an item the game hasn't loaded makes it ask the server there and then, so those
+    -- wait their turn in the queue instead.
+    local name, quality, sellPrice, classID, bindType
+    if isCached(id) then
+        name, _, quality, _, _, _, _, _, _, _, sellPrice, classID, _, bindType = ns.call(get, id)
+    end
     if not name then
-        if not waiting[id] and C_Item and C_Item.RequestLoadItemDataByID then
-            waiting[id] = true
-            ns.call(C_Item.RequestLoadItemDataByID, id)
-        end
+        askLater(id)
         local known = ns.data and ns.data.items and ns.data.items[id]
         if known then return known[1], known[2], known[3] or 0, known[4] == 1, false end
         return nil
@@ -486,10 +539,9 @@ ns.on("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", function()
 end)
 ns.on("AUCTION_HOUSE_BROWSE_RESULTS_ADDED", function(added) fromBrowse(ns.known(added)) end)
 
-ns.on("GET_ITEM_INFO_RECEIVED", function(id)
-    if waiting[id] then
-        waiting[id] = nil
-        cache[id] = nil
-        if ns.refreshSoon then ns.refreshSoon() end
-    end
+-- An item FarmForever asked about has loaded: price it again. It stays marked as asked, so one
+-- the game can't load isn't asked about again this session.
+ns.on("GET_ITEM_INFO_RECEIVED", function(id, ok)
+    if waiting[id] and cache[id] ~= nil then cache[id] = nil end
+    if waiting[id] and ok ~= false and ns.refreshSoon then ns.refreshSoon() end
 end)

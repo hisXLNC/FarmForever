@@ -329,6 +329,29 @@ test("prices: a failing read stops once instead of failing every frame", functio
     check(said, "and said so")
 end)
 
+test("item details are asked for a few at a time, and not while a quest window is open", function()
+    local W, ns = fresh()
+    local P = ns.prices
+    W.uncached, W.missing, W.itemAsks = {}, { [5050] = true }, 0
+    for id = 5000, 5100 do W.uncached[id] = true end
+    for id = 5000, 5100 do P.itemInfo(id) end
+    check(W.itemAsks == 0 and P.askQueued() == 101, "nothing asked at once, all queued: " .. W.itemAsks)
+    W.advance(0.5)
+    check(W.itemAsks == 10, "ten at a time: " .. W.itemAsks)
+    -- Talking to a quest giver: Polestar wants that window's reward items loaded first.
+    W.fire("QUEST_COMPLETE")
+    W.advance(5)
+    check(W.itemAsks == 10, "none while a quest window is open: " .. W.itemAsks)
+    W.fire("QUEST_FINISHED")
+    W.advance(1)
+    check(W.itemAsks == 10, "nor just after it closes")
+    W.advance(10)
+    check(W.itemAsks == 100, "then the rest, but not an item that doesn't exist: " .. W.itemAsks)
+    for id = 5000, 5100 do P.itemInfo(id) end
+    W.advance(5)
+    check(W.itemAsks == 100 and P.askQueued() == 0, "each asked about once")
+end)
+
 test("prices: bind on pickup, quest items and slow sellers", function()
     local W, ns = fresh()
     local P = ns.prices

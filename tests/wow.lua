@@ -189,7 +189,9 @@ C_Item = {
         local it = W.items[id]
         if it then return it.name, nil, it.quality, 1, 1, "", "", 1, "", 0, it.sell, it.class or 7, 0, it.bind or 0 end
     end,
-    RequestLoadItemDataByID = function() end,
+    RequestLoadItemDataByID = function(id) W.itemAsks = (W.itemAsks or 0) + 1 end,
+    IsItemDataCachedByID = function(id) return not (W.uncached and W.uncached[id]) end,
+    DoesItemExistByID = function(id) return not (W.missing and W.missing[id]) end,
 }
 
 -- Addon messages and channels
