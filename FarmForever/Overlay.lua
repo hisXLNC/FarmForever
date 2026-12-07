@@ -280,7 +280,7 @@ local function build()
     o.bg:SetAllPoints()
     local title = o:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     title:SetPoint("TOPLEFT", 8, -6)
-    title:SetText("FarmForever |cff999999v" .. ns.VERSION .. "|r")
+    title:SetText("FarmForever")
     o.title = title
     o.lines, o.rights = {}, {}
     for i = 1, 15 do
@@ -306,7 +306,7 @@ local function build()
     end)
     o:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:AddLine("FarmForever v" .. ns.VERSION)
+        GameTooltip:AddLine("FarmForever")
         GameTooltip:AddLine("Click to open the window. Drag to move. Right-click for options.", 1, 1, 1, true)
         GameTooltip:Show()
     end)

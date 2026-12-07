@@ -10,6 +10,13 @@ on:
       tag:
         description: "Existing tag to build and attach the download to, e.g. v0.1.0"
         required: true
+  # The data refresh (data.yml) publishes through this too: a tag it pushes doesn't start
+  # workflows by itself.
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -39,5 +46,6 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --title "FarmForever $TAG" --generate-notes
+            # Pre-releases, as the addon is still young.
+            gh release create "$TAG" dist/* --title "FarmForever $TAG" --generate-notes --prerelease
           fi

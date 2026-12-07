@@ -187,3 +187,5 @@ The drop chances counted on WoW: Forever (`FarmForever/Drops.lua`) are built by 
 ```bash
 python tools/build_drops.py
 ```
+
+**Staying up to date.** The "Refresh data" workflow (`.github/workflows/data.yml`) rebuilds the drop chances every day, after Drop Tables refreshes its own data, and the game database from VMaNGOS and QuestieDB every Monday. It checks the data and runs the tests, and when the data really changed (not just its date or the sources' commit ids) it commits it and publishes the next patch version as a pre-release. Run it by hand from the Actions tab, with or without the game database, or as a dry run that only keeps the files.

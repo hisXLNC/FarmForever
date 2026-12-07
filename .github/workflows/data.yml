@@ -1,0 +1,119 @@
+name: Refresh data
+
+# Keeps the addon's data up to date with the sources it's built from, and publishes it:
+# - every day, the drop chances counted on WoW: Forever (Drops.lua, from Drop Tables, which
+#   refreshes its own imports at 04:00 UTC)
+# - every Monday, the game database too (Data.lua, from VMaNGOS and QuestieDB)
+# Both are tested before anything is kept. When the data really changed (not just the date or
+# the sources' commit ids), it's committed to main and published as the next patch version,
+# a pre-release, like a release by hand.
+on:
+  schedule:
+    - cron: "15 5 * * *"   # daily: drop chances
+    - cron: "45 5 * * 1"   # Mondays: the game database as well
+  workflow_dispatch:
+    inputs:
+      database:
+        description: "Rebuild the game database (Data.lua) too, not just the drop chances"
+        type: boolean
+        default: false
+      publish:
+        description: "Commit and publish what changed (untick for a dry run)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: refresh-data
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      tag: ${{ steps.keep.outputs.tag }}
+    env:
+      DATABASE: ${{ github.event_name == 'schedule' && github.event.schedule == '45 5 * * 1' || inputs.database == true }}
+      PUBLISH: ${{ github.event_name == 'schedule' || inputs.publish == true }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0   # the tags, to number the next version
+
+      - name: Install Lua 5.1
+        run: sudo apt-get update && sudo apt-get install -y lua5.1
+
+      - name: Drop chances from Drop Tables
+        run: python3 tools/build_drops.py
+
+      - name: Install MariaDB and 7-Zip for the game database
+        if: env.DATABASE == 'true'
+        run: |
+          # The runner comes with MySQL, which MariaDB replaces.
+          sudo systemctl stop mysql || true
+          sudo apt-get purge -y 'mysql-*' || true
+          sudo rm -rf /var/lib/mysql /etc/mysql
+          sudo apt-get install -y mariadb-server mariadb-client p7zip-full
+          sudo systemctl stop mariadb || true
+
+      - name: Game database from VMaNGOS and QuestieDB
+        if: env.DATABASE == 'true'
+        run: python3 tools/build_data.py --data-dir "$RUNNER_TEMP/farmforever-data"
+
+      - name: Check the data
+        run: lua5.1 tools/check_data.lua
+
+      - name: Play scenes through the addon
+        run: lua5.1 tests/run.lua
+
+      - name: What changed
+        id: diff
+        run: |
+          # Only real changes count: not the build date, the sources' commit ids or the count of
+          # submissions, which change every time.
+          if git diff --quiet -I '^--' -I '^  built = ' -I '^  sources = ' -I '^  source = ' -- FarmForever/Data.lua FarmForever/Drops.lua; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No real change in the data."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git diff --stat -- FarmForever/Data.lua FarmForever/Drops.lua
+          fi
+
+      - name: Keep the files of a dry run
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: data
+          path: |
+            FarmForever/Data.lua
+            FarmForever/Drops.lua
+
+      - name: Commit, tag and push
+        id: keep
+        if: env.PUBLISH == 'true' && steps.diff.outputs.changed == 'true'
+        run: |
+          last=$(git tag -l 'v*' --sort=-v:refname | head -1)
+          IFS=. read -r major minor patch <<< "${last#v}"
+          tag="v$major.$minor.$((patch + 1))"
+          what="drop chances"
+          [ "$DATABASE" = "true" ] && what="drop chances and game database"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          git add FarmForever/Data.lua FarmForever/Drops.lua
+          git commit -m "Refresh the $what ($(date -u +%Y-%m-%d))"
+          git tag "$tag"
+          git push origin HEAD:main "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: refresh
+    if: needs.refresh.outputs.tag != ''
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.refresh.outputs.tag }}
+    permissions:
+      contents: write

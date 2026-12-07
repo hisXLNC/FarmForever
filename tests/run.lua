@@ -1272,13 +1272,13 @@ test("a death or two doesn't rule a spot out", function()
     check(C.safety(s, { cls = "normal" }, 30, th, 3 / 100, 3) == "risky", "three deaths in 100 kills: risky")
 end)
 
-test("the version shows in the window and on the overlay", function()
+test("the version shows in the window and settings, not on the overlay", function()
     local W, ns = fresh()
     SlashCmdList.FARMFOREVER("")
     ns.setOverlay(true)
     local title = FarmForeverFrame.TitleText and FarmForeverFrame.TitleText.text or FarmForeverFrame.titleText.text
     check(title:find("v" .. ns.VERSION, 1, true), "window title: " .. tostring(title))
-    check(FarmForeverOverlay.title.text:find("v" .. ns.VERSION, 1, true), "overlay: " .. tostring(FarmForeverOverlay.title.text))
+    check(FarmForeverOverlay.title.text == "FarmForever", "not on the overlay: " .. tostring(FarmForeverOverlay.title.text))
     SlashCmdList.FARMFOREVER("settings")
     local heading = FarmForeverSettings and FarmForeverSettings.titleText and FarmForeverSettings.titleText.text
     check(heading and heading:find("v" .. ns.VERSION, 1, true), "settings heading: " .. tostring(heading))
