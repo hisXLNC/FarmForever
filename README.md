@@ -1,0 +1,101 @@
+# FarmForever
+
+[![Tests](https://github.com/hisXLNC/FarmForever/actions/workflows/tests.yml/badge.svg)](https://github.com/hisXLNC/FarmForever/actions/workflows/tests.yml)
+
+A World of Warcraft: Forever addon that finds where **your** character makes the most gold per hour. It takes your level, gear, stats and spec into account, and leaves out places you can't farm. It works entirely in the game: there's no app to install.
+
+For every farm spot it shows three numbers:
+
+| | What it means |
+|---|---|
+| **Should make** | What you should make an hour. It's based on how fast your stats say you should kill the mobs there, and what they drop at current auction house prices. |
+| **You made** | What you actually made an hour there, at about your current level. |
+| **Players like you** | What other FarmForever players of about your level and gear made there (the middle figure of them). |
+
+Spots are hidden if you can't farm them:
+- the mobs are 3 or more levels above you
+- the mobs are elites you can't solo
+- the mobs would take more health than you have
+- the mobs take over a minute to kill
+- players like you keep dying there
+
+If you'd lose most of your health on each kill, the spot is marked **risky** instead of hidden.
+
+## Install
+
+1. Download `FarmForever-vX.Y.Z.zip` from [Releases](https://github.com/hisXLNC/FarmForever/releases).
+2. Unpack it into `World of Warcraft\_forever_\Interface\AddOns`, so that you end up with `AddOns\FarmForever\FarmForever.toc`.
+3. Start the game and type `/ff`.
+
+If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo()))` in chat. Put the number it shows on the first line of `FarmForever.toc`.
+
+## Using it
+
+- `/ff` opens the window, which has **Farm spots** and **Dungeons** tabs.
+  - Hover a spot to see each mob's kill time and value per kill, and its best drops.
+  - Click a spot to put a pin on your map.
+  - Click a column heading to sort by it.
+- **The overlay** is a small panel you can drag anywhere. It shows:
+  - this session's gold per hour
+  - your kill speed compared with what it should be
+  - how the spot you're at compares
+  - a better spot nearby, if there is one
+
+  Right-click the overlay for options.
+- **Settings:** Esc > Options > AddOns > FarmForever, or `/ff settings`. They cover the overlay's size and background, auction house reading, vendor-only prices, the time you spend per kill looting and walking, sharing, and forgetting data.
+- **More commands:**
+  - `/ff overlay` shows or hides the overlay.
+  - `/ff new` starts a new session.
+  - `/ff help` lists the commands.
+
+## How it works
+
+**Kill speed and danger.** FarmForever reads your character sheet whenever you're out of combat, and works out the damage you should deal from:
+- your weapon damage and speed
+- your critical strike chance
+- your spell power and spell critical strike chance
+- your class and spec, for example a hunter's pet and a caster's spells
+
+It compares that with the mob's health (from targeting it), its level and whether it's an elite. That gives how long a kill should take, how much health it costs you (after your armor), and how long you'd rest between kills. Add the time you spend looting and walking to the next mob, and you get kills per hour. Kills per hour times what a kill is worth is what you should make. Under **Settings**, you can change the looting and walking time.
+
+**Measuring.** WoW: Forever, like Midnight, doesn't let addons read the combat log, so FarmForever measures from what it can see:
+- **Kills** are the corpses you loot.
+- **Kill time** is your time in combat. If you loot several corpses after one fight, the fight's time is split between them.
+- **Farming time** is the time between kills.
+
+Coin and items looted are recorded per mob and per spot, and the same goes for whole dungeon runs.
+
+**Prices.** FarmForever reads the auction house itself. When you open the auction house, it asks the game for the list of every auction and reads it in the background. The game allows that about once every 15 minutes. If TradeSkillMaster or Auctionator already asked, the game hands their list to FarmForever too, so nothing is scanned twice. It takes a fair price from the cheapest 15% of what's listed, so one silly cheap listing doesn't set the price.
+
+If several sources have a price, the newest one wins: your own scan, prices other players shared, or TradeSkillMaster or Auctionator when installed. Nothing counts for less than a vendor pays for it.
+
+**Sharing.** Each player's copy of the addon shares, over a hidden chat channel (and your guild):
+- per mob and spot: kills, kill and farming time, coin and drops, plus deaths, along with the player's level, item level and class
+- dungeon runs
+- auction house prices for the items mobs drop
+
+FarmForever never shares names of who you were with, your bags or your gold.
+
+The game blocks addon messages in combat and in dungeons, so the addon waits until you're out of both. Other players' numbers only count towards "players like you" when they were within 3 levels of you, with gear of about the same item level. Messages that don't add up, such as 10 gold of coin from one mob or a kill every 2 seconds, are ignored. Shared prices are the middle of several players' reports, and only for your own realm and faction.
+
+You can switch sharing off in Settings (or `/ff share off`).
+
+## Tests
+
+```bash
+lua5.1 tests/run.lua
+```
+
+`tests/wow.lua` is a small stand-in for the game. The tests play scenes through the addon:
+- farming and looting
+- fights with several mobs
+- deaths and dungeon runs
+- hidden ("secret") values
+- sharing in both directions, including bad messages
+- reading the auction house
+- ranking spots by level, gear and safety
+- the window, the overlay and the settings
+
+## License
+
+MIT

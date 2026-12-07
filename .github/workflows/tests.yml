@@ -1,0 +1,22 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lua 5.1 (the version the game uses)
+        run: sudo apt-get update && sudo apt-get install -y lua5.1
+      - name: Check every file compiles
+        run: for f in FarmForever/*.lua; do luac5.1 -p "$f"; done
+      - name: Only the intended globals are set
+        run: |
+          leaks=$(for f in FarmForever/*.lua; do luac5.1 -l -p "$f" | grep -o 'SETGLOBAL.*; .*' | awk '{print $NF}'; done | sort -u |
+            grep -vxE 'FarmForeverDB|FarmForever_Toggle|SLASH_FARMFOREVER[0-9]' || true)
+          if [ -n "$leaks" ]; then echo "Globals set by mistake: $leaks"; exit 1; fi
+      - name: Play scenes through the addon
+        run: lua5.1 tests/run.lua

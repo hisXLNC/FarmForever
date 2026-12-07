@@ -1,0 +1,149 @@
+-- FarmForever: finds where your character makes the most gold per hour.
+-- Core: saved data, events, and helpers shared by the other files.
+
+local ADDON, ns = ...
+
+ns.VERSION = "0.1.0"
+ns.PREFIX = "FarmFvr1"           -- addon message prefix (at most 16 characters)
+ns.CHANNEL = "FarmForeverNet"    -- hidden channel the addon's users share data over
+ns.GRID = 10                     -- each map is split into GRID x GRID farm spots
+
+-- WoW: Forever runs on the Midnight client, which hides some values from addons
+-- ("secret values"), mostly in combat. Anything hidden is treated as unknown.
+function ns.known(v)
+    if v == nil then return nil end
+    if issecretvalue and issecretvalue(v) then return nil end
+    return v
+end
+
+-- call runs a game function that may be missing or may fail on this client, and returns
+-- its results with hidden values turned into nil.
+function ns.call(f, ...)
+    if type(f) ~= "function" then return end
+    local r = { n = 0 }
+    local function keep(ok, ...)
+        r.ok, r.n = ok, select("#", ...)
+        for i = 1, r.n do r[i] = (select(i, ...)) end
+    end
+    keep(pcall(f, ...))
+    if not r.ok then return end
+    for i = 1, r.n do r[i] = ns.known(r[i]) end
+    return unpack(r, 1, r.n)
+end
+
+function ns.print(text)
+    DEFAULT_CHAT_FRAME:AddMessage("|cffffcc33FarmForever|r: " .. text)
+end
+
+-- Saved data ---------------------------------------------------------------------------
+
+local function defaults(t, d)
+    for k, v in pairs(d) do
+        if type(v) == "table" then
+            t[k] = defaults(type(t[k]) == "table" and t[k] or {}, v)
+        elseif t[k] == nil then
+            t[k] = v
+        end
+    end
+    return t
+end
+
+-- FarmForeverDB = {
+--   mobs  = { [npcID] = { name, min, max, cls, hp = {[level] = maxHP}, at = {[spot] = time} } },
+--   crowd = { [player] = { t, class, recs = {[key] = record}, runs = {[key] = run} } },
+--   chars = { [name-realm] = { kills = {[key] = record}, runs = {[key] = run}, stats, ... } },
+--   settings = { ... },
+-- }
+-- A record is what one character saw farming one kind of mob at one spot at one level:
+--   { npc, plvl, ilvl, map, cx, cy, kills, combat, farm, coin, deaths, items = {[itemID] = count}, t }
+function ns.initDB()
+    FarmForeverDB = defaults(type(FarmForeverDB) == "table" and FarmForeverDB or {}, {
+        schema = 1, mobs = {}, crowd = {}, chars = {},
+        settings = { share = true, vendorOnly = false, overhead = 12, showUnsafe = false, tab = "spots",
+            autoScan = true, overlay = true, overlayLocked = false, overlayScale = 1, overlayAlpha = 0.55,
+            suggest = true },
+    })
+    ns.db = FarmForeverDB
+    local name, realm = ns.call(UnitFullName, "player")
+    ns.me = (name or ns.call(UnitName, "player") or "?") .. "-" .. (realm or ns.call(GetNormalizedRealmName) or ns.call(GetRealmName) or "?")
+    ns.char = defaults(ns.db.chars[ns.me] or {}, { kills = {}, runs = {}, stats = {}, sharedAt = 0 })
+    ns.db.chars[ns.me] = ns.char
+    ns.forgetOldCrowd()
+end
+
+-- Data from other players is kept for 45 days, and from at most 2000 players.
+function ns.forgetOldCrowd(now)
+    now = now or time()
+    local list = {}
+    for sender, c in pairs(ns.db.crowd) do
+        if type(c) ~= "table" or (c.t or 0) < now - 45 * 86400 then
+            ns.db.crowd[sender] = nil
+        else
+            list[#list + 1] = { sender, c.t or 0 }
+        end
+    end
+    if #list > 2000 then
+        table.sort(list, function(a, b) return a[2] > b[2] end)
+        for i = 2001, #list do ns.db.crowd[list[i][1]] = nil end
+    end
+end
+
+-- Places ---------------------------------------------------------------------------------
+
+function ns.spotKey(map, cx, cy) return map .. ":" .. cx .. ":" .. cy end
+
+function ns.recKey(npc, plvl, map, cx, cy) return npc .. ":" .. plvl .. ":" .. ns.spotKey(map, cx, cy) end
+
+-- whereAmI says which map and which part of it the player is in (nil inside dungeons).
+function ns.whereAmI()
+    local map = C_Map and ns.call(C_Map.GetBestMapForUnit, "player")
+    if not map then return end
+    local pos = ns.call(C_Map.GetPlayerMapPosition, map, "player")
+    if not pos then return end
+    local x, y = ns.call(pos.GetXY, pos)
+    if not x or not y or (x == 0 and y == 0) then return end
+    local g = ns.GRID
+    return map, math.min(g - 1, math.floor(x * g)), math.min(g - 1, math.floor(y * g))
+end
+
+function ns.mapName(map)
+    local info = C_Map and ns.call(C_Map.GetMapInfo, map)
+    return info and info.name or ("Map " .. map)
+end
+
+-- npcOf reads the creature ID out of a unit's GUID ("Creature-0-1-2-3-NPCID-spawn").
+function ns.npcOf(guid)
+    guid = ns.known(guid)
+    if type(guid) ~= "string" then return end
+    local kind, _, _, _, _, npc = strsplit("-", guid)
+    if kind ~= "Creature" then return end
+    return tonumber(npc)
+end
+
+-- Events ---------------------------------------------------------------------------------
+
+local handlers = {}
+local frame = CreateFrame("Frame")
+ns.frame = frame
+
+function ns.on(event, fn)
+    if not handlers[event] then
+        handlers[event] = {}
+        pcall(frame.RegisterEvent, frame, event) -- an event this client doesn't have is skipped
+    end
+    table.insert(handlers[event], fn)
+end
+
+frame:SetScript("OnEvent", function(_, event, ...)
+    for _, fn in ipairs(handlers[event]) do
+        local ok, err = pcall(fn, ...)
+        if not ok then geterrorhandler()(err) end  -- report it, but keep the other handlers going
+    end
+end)
+
+ns.on("ADDON_LOADED", function(name)
+    if name == ADDON then
+        ns.initDB()
+        if ns.loaded then ns.loaded() end
+    end
+end)

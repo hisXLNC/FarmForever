@@ -1,0 +1,422 @@
+-- UI: the FarmForever window (/ff), listing farm spots and dungeons best first.
+
+local _, ns = ...
+local C = ns.calc
+
+local ROWS, ROW_H = 13, 22
+local W, H = 780, 470
+local frame, rows, header, scroll, tabs, unsafeBox, emptyText = nil, {}, {}, 0, {}, nil, nil
+local data = {}
+
+local SPOT_COLS = {
+    { key = "place", title = "Place", w = 200 },
+    { key = "mobs", title = "Mobs", w = 190 },
+    { key = "theory", title = "Should make", w = 90, sort = true, tip = "What you should make an hour, from how fast your level, gear and spec should kill these mobs, and what they drop at today's prices." },
+    { key = "you", title = "You made", w = 80, sort = true, tip = "What you actually made an hour here, at about your current level." },
+    { key = "players", title = "Players like you", w = 110, sort = true, tip = "What players of about your level and gear made an hour here (the middle of them)." },
+    { key = "status", title = "", w = 80 },
+}
+local DUNGEON_COLS = {
+    { key = "name", title = "Dungeon", w = 230 },
+    { key = "levels", title = "Levels seen", w = 90 },
+    { key = "you", title = "You made", w = 90 },
+    { key = "players", title = "Players like you", w = 120 },
+    { key = "time", title = "Run time", w = 90 },
+    { key = "solo", title = "", w = 110 },
+}
+
+local COLOR = { ok = "|cff55dd55", risky = "|cffffaa33", no = "|cffff5555" }
+local function gph(v) return v and (C.money(v) .. "/h") or "|cff777777-|r" end
+
+local function place(row)
+    local g = ns.GRID
+    return ("%s |cffaaaaaa(%d, %d)|r"):format(ns.mapName(row.map), (row.cx + 0.5) * 100 / g, (row.cy + 0.5) * 100 / g)
+end
+
+local function mobsText(row)
+    local names = {}
+    for i = 1, math.min(2, #row.mobs) do
+        local m = row.mobs[i]
+        local info = m.info
+        local lv = info.min == info.max and tostring(info.max) or (info.min .. "-" .. info.max)
+        names[#names + 1] = m.name .. " |cffaaaaaa" .. lv .. "|r"
+    end
+    if #row.mobs > 2 then names[#names + 1] = "+" .. (#row.mobs - 2) end
+    return table.concat(names, ", ")
+end
+
+-- Tooltips -------------------------------------------------------------------------------------
+
+local function topDrops(npc, n)
+    local items, kills = {}, 0
+    local function add(r)
+        if r.npc ~= npc then return end
+        kills = kills + r.kills
+        for id, q in pairs(r.items or {}) do items[id] = (items[id] or 0) + q end
+    end
+    for _, r in pairs(ns.char.kills) do add(r) end
+    for _, c in pairs(ns.db.crowd) do for _, r in pairs(c.recs or {}) do add(r) end end
+    local list = {}
+    for id, q in pairs(items) do list[#list + 1] = { id = id, per = q / math.max(kills, 1), value = q * ns.price(id) } end
+    table.sort(list, function(a, b) return a.value > b.value end)
+    for i = #list, n + 1, -1 do list[i] = nil end
+    return list, kills
+end
+
+local function spotTooltip(owner, row)
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:AddLine(place(row))
+    if row.status ~= "ok" then
+        GameTooltip:AddLine((row.status == "no" and "You can't farm here: " or "Careful: ") .. (row.why or ""), 1, 0.4, 0.3, true)
+    end
+    for i = 1, math.min(4, #row.mobs) do
+        local m = row.mobs[i]
+        local info = m.info
+        local lv = info.min == info.max and tostring(info.max) or (info.min .. "-" .. info.max)
+        local kind = (info.cls and info.cls ~= "normal") and (" " .. info.cls) or ""
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddDoubleLine(m.name .. " (level " .. lv .. kind .. ")", COLOR[m.status] .. (m.why or "fine") .. "|r", 1, 0.82, 0)
+        local speed = ("You should kill one in %ds"):format(m.th.ttk + 0.5)
+        if m.yourTTK then speed = speed .. (" (you took %ds)"):format(m.yourTTK + 0.5) end
+        GameTooltip:AddLine(speed .. (", about %d an hour."):format(m.th.kph), 1, 1, 1)
+        if m.th.share > 0.25 then
+            GameTooltip:AddLine(("Costs about %d%% of your health a kill."):format(math.min(m.th.share, 9.99) * 100), 1, 0.7, 0.4)
+        end
+        local drops, kills = topDrops(m.npc, 3)
+        GameTooltip:AddLine(("Worth %s a kill%s."):format(C.money(m.perKill),
+            kills > 0 and (" (from " .. kills .. " kills seen)") or " (a guess: nobody has looted one yet)"), 0.8, 0.8, 0.8)
+        for _, d in ipairs(drops) do
+            GameTooltip:AddDoubleLine("  " .. ns.itemName(d.id), ("%.0f%% of kills, %s each"):format(math.min(d.per, 1) * 100, C.money(ns.price(d.id))), 1, 1, 1, 0.8, 0.8, 0.8)
+        end
+    end
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("Click to put a pin on your map.", 0.5, 0.8, 1)
+    GameTooltip:Show()
+end
+
+local function dungeonTooltip(owner, row)
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:AddLine(row.name)
+    if row.runs > 0 then GameTooltip:AddLine(("You: %d runs at about your level, %s."):format(row.runs, gph(row.you)), 1, 1, 1) end
+    if row.playersN > 0 then
+        GameTooltip:AddLine(("%d players like you: %s, about %d minutes a run."):format(row.playersN, gph(row.players), row.playerMinutes or 0), 1, 1, 1)
+    end
+    GameTooltip:AddLine("Gold per hour counts coin and items looted inside, at auction house prices.", 0.8, 0.8, 0.8, true)
+    GameTooltip:Show()
+end
+
+-- Filling the window ----------------------------------------------------------------------------
+
+local function cols() return ns.db.settings.tab == "dungeons" and DUNGEON_COLS or SPOT_COLS end
+
+local function setRow(r, row)
+    r.row = row
+    local texts
+    if ns.db.settings.tab == "dungeons" then
+        texts = { row.name, row.minLevel and (row.minLevel == row.maxLevel and tostring(row.minLevel) or (row.minLevel .. "-" .. row.maxLevel)) or "",
+            gph(row.you), row.players and (gph(row.players) .. " |cffaaaaaa(" .. row.playersN .. ")|r") or gph(nil),
+            (row.minutes or row.playerMinutes) and (math.floor((row.minutes or row.playerMinutes) + 0.5) .. " min") or "",
+            row.solo > 0 and "|cff55dd55done solo|r" or "" }
+    else
+        texts = { place(row), mobsText(row), gph(row.theory), gph(row.you),
+            row.players and (gph(row.players) .. " |cffaaaaaa(" .. row.playersN .. ")|r") or gph(nil),
+            COLOR[row.status] .. (row.status == "ok" and "good" or row.status == "risky" and "risky" or "can't") .. "|r" }
+    end
+    for i, t in ipairs(texts) do r.cells[i]:SetText(t) end
+    r:Show()
+end
+
+local function layoutColumns()
+    local x = 12
+    for i, col in ipairs(cols()) do
+        header[i]:ClearAllPoints()
+        header[i]:SetPoint("TOPLEFT", frame, "TOPLEFT", x, -112)
+        header[i]:SetSize(col.w, 18)
+        header[i].text:SetText(col.title .. ((ns.db.settings.sort == col.key and col.sort) and " v" or ""))
+        header[i].col = col
+        header[i]:Show()
+        for _, r in ipairs(rows) do
+            r.cells[i]:ClearAllPoints()
+            r.cells[i]:SetPoint("LEFT", r, "LEFT", x - 12 + 4, 0)
+            r.cells[i]:SetWidth(col.w - 8)
+        end
+        x = x + col.w
+    end
+    for i = #cols() + 1, #header do header[i]:Hide() end
+end
+
+local function headline()
+    local s = ns.readStats()
+    local dps, how = C.theoryDPS(s)
+    local who = ("Level %d %s%s"):format(s.level or 0, s.spec and (s.spec .. " ") or "", s.class and (s.class:sub(1, 1) .. s.class:sub(2):lower()) or "")
+    local line = ("%s, item level %d. You should deal about %d damage a second (%s)."):format(who, s.ilvl or 0, dps, how)
+    -- How your real kill speed compares, from fights at about your level.
+    local should, took = 0, 0
+    for _, row in ipairs(data) do
+        for _, m in ipairs(row.mobs or {}) do
+            if m.yourTTK and m.ownKills >= 5 then
+                should, took = should + m.th.ttk * m.ownKills, took + m.yourTTK * m.ownKills
+            end
+        end
+    end
+    if took > 0 then line = line .. (" You've been killing at %d%% of that speed."):format(should / took * 100) end
+    local all, recent = ns.share.players()
+    local sharing = ns.db.settings.share and ("Data from %d other players (%d in the last day)."):format(all, recent)
+        or "|cffff7777Sharing is off|r (/ff share on)."
+    return line, "Prices: " .. ns.priceSource() .. ". " .. sharing
+end
+
+function ns.refresh()
+    if not frame or not frame:IsShown() then return end
+    local s = ns.readStats()
+    local opts = { overhead = ns.db.settings.overhead, showUnsafe = ns.db.settings.showUnsafe, sort = ns.db.settings.sort }
+    if ns.db.settings.tab == "dungeons" then
+        data = ns.rank.dungeons(ns.db, ns.char, s, ns.price)
+    else
+        data = ns.rank.spots(ns.db, ns.char, s, ns.price, opts)
+    end
+    local a, b = headline()
+    frame.line1:SetText(a)
+    frame.line2:SetText(b)
+    for i, t in ipairs(tabs) do
+        if (i == 1) == (ns.db.settings.tab ~= "dungeons") then t:LockHighlight() else t:UnlockHighlight() end
+    end
+    unsafeBox:SetShown(ns.db.settings.tab ~= "dungeons")
+    unsafeBox:SetChecked(ns.db.settings.showUnsafe)
+    layoutColumns()
+    scroll = math.max(0, math.min(scroll, #data - ROWS))
+    for i, r in ipairs(rows) do
+        local row = data[i + scroll]
+        if row then setRow(r, row) else r:Hide() end
+    end
+    if #data == 0 then
+        emptyText:SetText(ns.db.settings.tab == "dungeons"
+            and "No dungeon runs at about your level yet. Runs you do, and runs other players share, show up here."
+            or "Nothing here yet. Target or kill some mobs out in the world, and spots fill in as you and other players play.\nSpots you can't farm are hidden; tick the box above to see them.")
+        emptyText:Show()
+    else
+        emptyText:Hide()
+    end
+    frame.footer:SetText(#data > 0 and ("%d %s, best first. Gold per hour counts coin and loot at auction house prices. Hover a row for details.")
+        :format(#data, ns.db.settings.tab == "dungeons" and "dungeons" or "spots") or "")
+end
+
+local pending = false
+function ns.refreshSoon()
+    if pending or not frame or not frame:IsShown() then return end
+    pending = true
+    C_Timer.After(1, function()
+        pending = false
+        ns.refresh()
+    end)
+end
+
+-- Building the window ---------------------------------------------------------------------------
+
+local function pin(row)
+    if not (C_Map and C_Map.SetUserWaypoint and UiMapPoint) then return end
+    local g = ns.GRID
+    local point = UiMapPoint.CreateFromCoordinates(row.map, (row.cx + 0.5) / g, (row.cy + 0.5) / g)
+    ns.call(C_Map.SetUserWaypoint, point)
+    if C_SuperTrack then ns.call(C_SuperTrack.SetSuperTrackedUserWaypoint, true) end
+    ns.print("pinned " .. place(row) .. " on your map.")
+end
+
+local function build()
+    local ok, f = pcall(CreateFrame, "Frame", "FarmForeverFrame", UIParent, "BasicFrameTemplateWithInset")
+    if not ok then f = CreateFrame("Frame", "FarmForeverFrame", UIParent, "BackdropTemplate") end
+    frame = f
+    f:SetSize(W, H)
+    f:SetPoint("CENTER")
+    f:SetFrameStrata("HIGH")
+    f:SetMovable(true)
+    f:EnableMouse(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", f.StartMoving)
+    f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    f:SetClampedToScreen(true)
+    tinsert(UISpecialFrames, "FarmForeverFrame") -- Escape closes it
+    if f.TitleText then f.TitleText:SetText("FarmForever") end
+    if f.SetBackdrop and not f.TitleText then
+        f:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background", edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+            tile = true, tileSize = 32, edgeSize = 32, insets = { left = 8, right = 8, top = 8, bottom = 8 } })
+    end
+
+    f.line1 = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    f.line1:SetPoint("TOPLEFT", 14, -32)
+    f.line1:SetWidth(W - 28)
+    f.line1:SetJustifyH("LEFT")
+    f.line2 = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    f.line2:SetPoint("TOPLEFT", f.line1, "BOTTOMLEFT", 0, -4)
+    f.line2:SetWidth(W - 28)
+    f.line2:SetJustifyH("LEFT")
+
+    for i, t in ipairs({ { "spots", "Farm spots" }, { "dungeons", "Dungeons" } }) do
+        local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        b:SetSize(110, 22)
+        b:SetPoint("TOPLEFT", 12 + (i - 1) * 116, -78)
+        b:SetText(t[2])
+        b:SetScript("OnClick", function()
+            ns.db.settings.tab, scroll = t[1], 0
+            ns.refresh()
+        end)
+        tabs[i] = b
+    end
+    local settingsButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    settingsButton:SetSize(90, 22)
+    settingsButton:SetPoint("TOPRIGHT", -14, -78)
+    settingsButton:SetText("Settings")
+    settingsButton:SetScript("OnClick", function() ns.openSettings() end)
+    local overlayButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    overlayButton:SetSize(110, 22)
+    overlayButton:SetPoint("RIGHT", settingsButton, "LEFT", -6, 0)
+    overlayButton:SetText("Overlay on/off")
+    overlayButton:SetScript("OnClick", function() ns.setOverlay(not ns.db.settings.overlay) end)
+
+    unsafeBox = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+    unsafeBox:SetSize(24, 24)
+    unsafeBox:SetPoint("TOPLEFT", 260, -77)
+    local label = unsafeBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    label:SetPoint("LEFT", unsafeBox, "RIGHT", 2, 0)
+    label:SetText("Show places you can't farm")
+    unsafeBox:SetScript("OnClick", function(self)
+        ns.db.settings.showUnsafe = self:GetChecked() and true or false
+        ns.refresh()
+    end)
+
+    for i = 1, #SPOT_COLS do
+        local h = CreateFrame("Button", nil, f)
+        h.text = h:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        h.text:SetPoint("LEFT", 4, 0)
+        h:SetScript("OnClick", function(self)
+            if self.col.sort then
+                ns.db.settings.sort = ns.db.settings.sort ~= self.col.key and self.col.key or nil
+                ns.refresh()
+            end
+        end)
+        h:SetScript("OnEnter", function(self)
+            if self.col.tip then
+                GameTooltip:SetOwner(self, "ANCHOR_TOP")
+                GameTooltip:AddLine(self.col.title)
+                GameTooltip:AddLine(self.col.tip, 1, 1, 1, true)
+                GameTooltip:AddLine("Click to sort by this.", 0.5, 0.8, 1)
+                GameTooltip:Show()
+            end
+        end)
+        h:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        header[i] = h
+    end
+
+    for i = 1, ROWS do
+        local r = CreateFrame("Button", nil, f)
+        r:SetSize(W - 24, ROW_H)
+        r:SetPoint("TOPLEFT", 12, -132 - (i - 1) * ROW_H)
+        local bg = r:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints()
+        bg:SetColorTexture(1, 1, 1, i % 2 == 0 and 0.04 or 0)
+        local hl = r:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints()
+        hl:SetColorTexture(1, 0.82, 0, 0.12)
+        r.cells = {}
+        for c = 1, #SPOT_COLS do
+            local fs = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            fs:SetJustifyH("LEFT")
+            fs:SetWordWrap(false)
+            r.cells[c] = fs
+        end
+        r:SetScript("OnEnter", function(self)
+            if ns.db.settings.tab == "dungeons" then dungeonTooltip(self, self.row) else spotTooltip(self, self.row) end
+        end)
+        r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        r:SetScript("OnClick", function(self)
+            if ns.db.settings.tab ~= "dungeons" then pin(self.row) end
+        end)
+        rows[i] = r
+    end
+    f:EnableMouseWheel(true)
+    f:SetScript("OnMouseWheel", function(_, delta)
+        scroll = math.max(0, math.min(scroll - delta * 3, #data - ROWS))
+        ns.refresh()
+    end)
+
+    emptyText = f:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+    emptyText:SetPoint("TOP", 0, -180)
+    emptyText:SetWidth(W - 120)
+
+    f.footer = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    f.footer:SetPoint("BOTTOMLEFT", 14, 12)
+    f.footer:SetWidth(W - 28)
+    f.footer:SetJustifyH("LEFT")
+
+    f:SetScript("OnShow", function() ns.refresh() end)
+    C_Timer.NewTicker(10, function() ns.refresh() end)
+end
+
+function FarmForever_Toggle()
+    if not frame then build() end
+    if frame:IsShown() then frame:Hide() else frame:Show() end
+end
+
+-- Slash commands ------------------------------------------------------------------------------------
+
+SLASH_FARMFOREVER1 = "/ff"
+SLASH_FARMFOREVER2 = "/farmforever"
+SlashCmdList.FARMFOREVER = function(msg)
+    local cmd, arg = (msg or ""):lower():match("^(%S*)%s*(.-)$")
+    if cmd == "share" and (arg == "on" or arg == "off") then
+        ns.share.setSharing(arg == "on")
+        ns.print("sharing with other players is " .. arg .. ".")
+    elseif cmd == "vendor" then
+        ns.db.settings.vendorOnly = not ns.db.settings.vendorOnly
+        ns.prices.forget()
+        ns.print(ns.db.settings.vendorOnly and "counting vendor prices only." or "counting auction house prices.")
+    elseif cmd == "overhead" and tonumber(arg) then
+        ns.db.settings.overhead = math.max(0, math.min(120, tonumber(arg)))
+        ns.print(("counting %d seconds per kill for looting and walking to the next mob."):format(ns.db.settings.overhead))
+    elseif cmd == "settings" or cmd == "options" or cmd == "config" then
+        ns.openSettings()
+    elseif cmd == "overlay" then
+        ns.setOverlay(not ns.db.settings.overlay)
+    elseif cmd == "new" then
+        ns.resetSession()
+        ns.print("new session started.")
+    elseif cmd == "help" then
+        ns.print("/ff opens the window. /ff settings: all the options. /ff overlay: show or hide the overlay. /ff new: start a new session. /ff share on|off: share data with other players. /ff vendor: switch between auction house and vendor prices. /ff overhead <seconds>: time per kill spent looting and walking (now " .. ns.db.settings.overhead .. ").")
+    else
+        FarmForever_Toggle()
+    end
+end
+
+-- suggest mentions in chat when somewhere you can farm now pays clearly better than where you
+-- farmed last, after a level up or a gear change.
+local lastSuggested = 0
+function ns.suggest()
+    if not ns.db.settings.suggest or time() - lastSuggested < 600 then return end
+    local s = ns.readStats()
+    local rows = ns.rank.spots(ns.db, ns.char, s, ns.price, { overhead = ns.db.settings.overhead })
+    local best = rows[1]
+    if not best then return end
+    local session = ns.char.session or ns.char.lastSession
+    local now = 0
+    if session then
+        local value = session.coin
+        for id, q in pairs(session.items) do value = value + q * ns.price(id) end
+        now = value / math.max(60, session.last - session.start) * 3600
+    end
+    if best.expected > now * 1.25 then
+        lastSuggested = time()
+        ns.print(("at level %d you could make about %s an hour at %s (%d, %d). /ff for more."):format(s.level or 0,
+            C.money(best.expected), ns.mapName(best.map), (best.cx + 0.5) * 100 / ns.GRID, (best.cy + 0.5) * 100 / ns.GRID))
+    end
+end
+
+function ns.loaded()
+    ns.share.start()
+    ns.buildSettings()
+    C_Timer.After(3, function()
+        ns.readStats()
+        if ns.db.settings.overlay then ns.setOverlay(true) end
+    end)
+end
+
+ns.on("PLAYER_LEVEL_UP", function() C_Timer.After(5, ns.suggest) end)

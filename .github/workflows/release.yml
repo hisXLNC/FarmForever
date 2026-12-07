@@ -1,0 +1,43 @@
+name: Release
+
+# Push a tag such as v0.1.0 to publish a release with the addon as a zip, ready to unpack
+# into the game's AddOns folder.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build and attach the download to, e.g. v0.1.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - name: Test
+        run: sudo apt-get update && sudo apt-get install -y lua5.1 && lua5.1 tests/run.lua
+      - name: Package
+        run: |
+          version="${TAG#v}"
+          sed -i "s/^## Version: .*/## Version: $version/" FarmForever/FarmForever.toc
+          sed -i "s/^ns.VERSION = .*/ns.VERSION = \"$version\"/" FarmForever/Core.lua
+          mkdir dist
+          cp LICENSE FarmForever/
+          zip -r "dist/FarmForever-$TAG.zip" FarmForever
+      - name: Publish
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "FarmForever $TAG" --generate-notes
+          fi
