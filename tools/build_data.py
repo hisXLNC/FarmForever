@@ -140,6 +140,24 @@ def sparse_clone(url, dest, paths):
     return git_out(dest, "rev-parse", "HEAD")
 
 
+QUESTIEDB_PATHS = [
+    "/data/Forever/conversion.json",
+    "/data/Forever/foreverNpcDB.lua",
+    "/data/Forever/foreverObjectDB.lua",
+    # Forever delta (docs/forever-delta-base.md): enums, field keys and correction providers
+    "/src/corrections/enum/",
+    "/src/meta/npcMeta.lua",
+    "/src/meta/itemMeta.lua",
+    "/src/meta/objectMeta.lua",
+    "/src/corrections/Forever/generated/foreverBaseNpc.lua",
+    "/src/corrections/Forever/generated/foreverBaseItem.lua",
+    "/src/corrections/Forever/generated/foreverBaseObject.lua",
+    "/src/corrections/Forever/foreverNPCFixes.lua",
+    "/src/corrections/Forever/foreverItemFixes.lua",
+    "/src/corrections/Forever/foreverObjectFixes.lua",
+]
+
+
 def fetch_sources(data):
     os.makedirs(data, exist_ok=True)
     vm = os.path.join(data, "vmangos")
@@ -153,9 +171,7 @@ def fetch_sources(data):
     base = os.path.join(data, "brotalnia")
     base_sha = sparse_clone(BASEDB_URL, base, ["/%s.7z" % archive])
     qdb = os.path.join(data, "questiedb")
-    q_sha = sparse_clone(QUESTIEDB_URL, qdb, ["/data/Forever/conversion.json",
-                                              "/data/Forever/foreverNpcDB.lua",
-                                              "/data/Forever/foreverObjectDB.lua"])
+    q_sha = sparse_clone(QUESTIEDB_URL, qdb, QUESTIEDB_PATHS)
     log("vmangos", vm_sha, "| base dump", archive, base_sha, "| QuestieDB", q_sha)
     return dict(vm=vm, vm_sha=vm_sha, archive=archive, base=base, base_sha=base_sha,
                 qdb=qdb, q_sha=q_sha)
@@ -348,6 +364,170 @@ def load_questie(path, var):
     text = open(path, encoding="utf-8").read()
     m = re.search(re.escape(var) + r"\s*=\s*\[\[return\s*(\{.*\})\s*\]\]", text, re.S)
     return parse_lua_table(m.group(1))
+
+
+# --------------------------------------------------------------------------- Forever delta
+
+# QuestieDB's WoW Forever corrections are Lua modules (docs/forever-delta-base.md). They are
+# loaded by a real Lua 5.1 with stub QuestieLoader/QuestieDB/ZoneDB/Phasing modules whose
+# field keys and enums come from QuestieDB's own definitions, then dumped as JSON.
+DELTA_DUMPER = r'''-- Load QuestieDB's Forever correction providers with stub modules and dump them as JSON.
+-- usage: lua5.1 <this file> <QuestieDB checkout>  (writes JSON to stdout)
+local root = assert(arg[1], "QuestieDB checkout")
+local Lib = { Meta = {} }
+local function run(path)
+    assert(loadfile(root .. "/" .. path))("QuestieDB", Lib)
+end
+run("src/corrections/enum/constants.lua") -- creates Lib.Enum
+for _, f in ipairs({ "expansions", "factions", "icons", "items", "npcs", "phases", "professions",
+    "quests", "waypoints", "zones" }) do
+    run("src/corrections/enum/" .. f .. ".lua")
+end
+for _, f in ipairs({ "npcMeta", "itemMeta", "objectMeta" }) do run("src/meta/" .. f .. ".lua") end
+local E = Lib.Enum
+
+local function strict(name, t)
+    return setmetatable(t, { __index = function(_, k) error(name .. "." .. tostring(k) .. " is not defined", 2) end })
+end
+-- Field keys plus the table-operation keys (tablePatch.lua: _add = field + 1000, _remove = -field).
+local function keys(name, meta)
+    local out = {}
+    for field, index in pairs(meta.keys) do
+        out[field] = index
+        out[field .. "_add"] = index + 1000
+        out[field .. "_remove"] = -index
+    end
+    return strict(name, out)
+end
+
+local QuestieDB = {
+    npcKeys = keys("npcKeys", Lib.Meta.Npc),
+    itemKeys = keys("itemKeys", Lib.Meta.Item),
+    objectKeys = keys("objectKeys", Lib.Meta.Object),
+    npcRanks = strict("npcRanks", E.npcRanks),
+    npcFlags = strict("npcFlags", E.byExpansion.Forever.npcFlags),
+    itemClasses = strict("itemClasses", E.itemClasses),
+    waypointPresets = strict("waypointPresets", E.waypointPresets),
+}
+local imports = {
+    QuestieDB = QuestieDB,
+    ZoneDB = { zoneIDs = strict("zoneIDs", E.zoneIDs) },
+    Phasing = { phases = strict("phases", E.phases) },
+}
+local modules = {}
+QuestieLoader = {
+    CreateModule = function(_, name) modules[name] = modules[name] or {} return modules[name] end,
+    ImportModule = function(_, name) return assert(imports[name] or modules[name], "unknown module " .. name) end,
+}
+
+local function provider(path, module)
+    assert(loadfile(root .. "/" .. path))()
+    return modules[module]:Load()
+end
+
+local out = {
+    npcKeys = Lib.Meta.Npc.keys, itemKeys = Lib.Meta.Item.keys, objectKeys = Lib.Meta.Object.keys,
+    zoneIDs = E.zoneIDs,
+    generated = {
+        npc = provider("src/corrections/Forever/generated/foreverBaseNpc.lua", "ForeverBaseNpc"),
+        item = provider("src/corrections/Forever/generated/foreverBaseItem.lua", "ForeverBaseItem"),
+        object = provider("src/corrections/Forever/generated/foreverBaseObject.lua", "ForeverBaseObject"),
+    },
+    authored = {
+        npc = provider("src/corrections/Forever/foreverNPCFixes.lua", "ForeverNpcFixes"),
+        item = provider("src/corrections/Forever/foreverItemFixes.lua", "ForeverItemFixes"),
+        object = provider("src/corrections/Forever/foreverObjectFixes.lua", "ForeverObjectFixes"),
+    },
+}
+
+-- JSON: every Lua table becomes {"t": [[key, value], ...]} so numeric keys and holes survive.
+local buf = {}
+local function str(s)
+    return '"' .. s:gsub('[%c"\\]', function(c)
+        if c == '"' then return '\\"' elseif c == "\\" then return "\\\\" end
+        return string.format("\\u%04x", c:byte())
+    end) .. '"'
+end
+local function enc(v)
+    local t = type(v)
+    if t == "table" then
+        buf[#buf + 1] = '{"t":['
+        local first = true
+        for k, x in pairs(v) do
+            if not first then buf[#buf + 1] = "," end
+            first = false
+            buf[#buf + 1] = "["
+            enc(k)
+            buf[#buf + 1] = ","
+            enc(x)
+            buf[#buf + 1] = "]"
+        end
+        buf[#buf + 1] = "]}"
+    elseif t == "string" then
+        buf[#buf + 1] = str(v)
+    elseif t == "number" then
+        assert(v == v and v ~= math.huge and v ~= -math.huge, "bad number")
+        buf[#buf + 1] = (v % 1 == 0 and math.abs(v) < 2 ^ 53) and string.format("%d", v) or string.format("%.17g", v)
+    elseif t == "boolean" then
+        buf[#buf + 1] = tostring(v)
+    else
+        error("cannot encode " .. t)
+    end
+end
+enc(out)
+io.write(table.concat(buf))
+'''
+
+
+def _lua_json(v):
+    if isinstance(v, dict) and "t" in v:
+        return {_lua_json(k): _lua_json(x) for k, x in v["t"]}
+    return v
+
+
+def lua_list(t):
+    """A decoded Lua sequence {1=a, 2=b} as a Python list."""
+    if isinstance(t, dict):
+        return [t[k] for k in sorted(k for k in t if isinstance(k, int))]
+    return list(t or [])
+
+
+def load_forever_delta(qdb):
+    import tempfile
+    lua = shutil.which("lua5.1") or shutil.which("lua")
+    if not lua:
+        sys.exit("missing lua5.1: apt-get install -y lua5.1")
+    with tempfile.TemporaryDirectory() as tmp:
+        script = os.path.join(tmp, "dump_forever_delta.lua")
+        with open(script, "w") as f:
+            f.write(DELTA_DUMPER)
+        out = subprocess.run([lua, script, os.path.abspath(qdb)], check=True, capture_output=True).stdout
+    raw = _lua_json(json.loads(out.decode("utf-8")))
+    ops = {}
+    for ent, keyname in (("npc", "npcKeys"), ("item", "itemKeys"), ("object", "objectKeys")):
+        names = {v: k for k, v in raw[keyname].items()}
+        per = collections.defaultdict(list)    # id -> [(field, "set"|"add"|"remove", value)]
+        for part in ("generated", "authored"):  # load order: generated delta, then authored fixes
+            for eid, row in raw[part][ent].items():
+                for k in sorted(row, key=lambda k: (k < 0, k >= 1000, abs(k) % 1000)):
+                    if k >= 1000:
+                        per[eid].append((names[k - 1000], "add", row[k]))
+                    elif k < 0:
+                        per[eid].append((names[-k], "remove", row[k]))
+                    else:
+                        per[eid].append((names[k], "set", row[k]))
+        ops[ent] = per
+    return ops
+
+
+def spawn_points(spawns):
+    """{zoneID: {1: {1: x, 2: y}}} -> [(zoneID, x/100, y/100)]"""
+    out = []
+    for zone, pts in (spawns or {}).items():
+        for p in lua_list(pts):
+            if isinstance(p, dict) and isinstance(p.get(1), (int, float)) and isinstance(p.get(2), (int, float)):
+                out.append((zone, p[1] / 100.0, p[2] / 100.0))
+    return out
 
 
 # --------------------------------------------------------------------------- geometry
@@ -553,6 +733,17 @@ def main():
     finally:
         db.stop()
     write_lua(result, src, os.path.abspath(args.out))
+    maps_of = collections.defaultdict(set)
+    for s in result["spots"]:
+        for i in range(0, len(s[5])):
+            maps_of[s[5][i][0]].add(s[0])
+    for kind in ("changed", "added"):
+        ids = result["examples"][kind]
+        step = max(1, len(ids) // 10)
+        for e in ids[::step][:10]:
+            m = result["mobs"][e]
+            log("example %s: %d %s, levels %d-%d, rank %d, maps %s" % (
+                kind, e, m[0], m[1], m[2], m[3], ",".join(str(x) for x in sorted(maps_of[e]))))
 
 
 def extract(db, src):
@@ -629,30 +820,40 @@ def extract(db, src):
                          "FROM creature_template WHERE patch <= %d ORDER BY entry, patch" % PATCH))
     mobs = {}
     why = collections.Counter()
+    excluded_names = collections.defaultdict(set)   # lower-case name -> exclusion reasons
     for e, r in ct.items():
+        excluded_names[r[2].lower()]  # every VMaNGOS name gets an entry
         (_, _, name, lmin, lmax, faction, npcf, ctype, rank, ucls, hpm, loot_id, skin_id,
          gmin, gmax, sf1, fx, civ) = r
         lmin, lmax, rank = int(lmin), int(lmax), int(rank)
         if int(npcf):
-            why["npc flags"] += 1; continue
+            why["npc flags"] += 1; excluded_names[name.lower()].add("npc flags"); continue
         if int(ctype) in SKIP_TYPES:
-            why["critter/totem/pet"] += 1; continue
+            why["critter/totem/pet"] += 1; excluded_names[name.lower()].add("critter/totem/pet"); continue
         if rank not in KEEP_RANKS:
-            why["boss rank"] += 1; continue
+            why["boss rank"] += 1; excluded_names[name.lower()].add("boss rank"); continue
         if lmin < 1 or lmax > MAX_LEVEL:
-            why["level"] += 1; continue
+            why["level"] += 1; excluded_names[name.lower()].add("level"); continue
         if int(sf1) & BAD_STATIC_FLAGS or int(fx) & BAD_EXTRA_FLAGS:
-            why["unattackable/trigger/guard flags"] += 1; continue
+            why["unattackable/trigger/guard flags"] += 1; excluded_names[name.lower()].add("unattackable/trigger/guard flags"); continue
         if int(civ):
-            why["civilian"] += 1; continue
+            why["civilian"] += 1; excluded_names[name.lower()].add("civilian"); continue
         if not attackable(int(faction)):
-            why["friendly faction"] += 1; continue
+            why["friendly faction"] += 1; excluded_names[name.lower()].add("friendly faction"); continue
         # Health at maxLevel, as Creature::SelectLevel computes it (rate config 1.0).
         hp = cls_hp.get((int(ucls), lmax)) or cls_hp.get((1, lmax)) or 0
         mobs[e] = dict(name=name, lmin=lmin, lmax=lmax, rank=rank,
                        health=max(1, int(round(hp * float(hpm)))) if hp else 0,
-                       gmin=int(gmin), gmax=int(gmax), loot=int(loot_id), skin=int(skin_id))
+                       gmin=int(gmin), gmax=int(gmax), loot=int(loot_id), skin=int(skin_id),
+                       ucls=int(ucls), hpm=float(hpm))
     log("creature templates kept:", len(mobs), "dropped:", dict(why))
+    kept_names = {m["name"].lower() for m in mobs.values()}
+    TOWN = {"npc flags", "friendly faction", "civilian", "unattackable/trigger/guard flags"}
+    CITIES = {1453, 1454, 1455, 1456, 1457, 1458}
+
+    def health_at(ucls, hpm, level):
+        hp = cls_hp.get((ucls, level))
+        return max(1, int(round(hp * hpm))) if hp else None
 
     # ---- pools (expected fraction of members that are up at once)
     pool_t = {int(r[0]): int(r[1]) for r in db.query(
@@ -735,6 +936,139 @@ def extract(db, src):
             p[1] /= t
             capped += 1
     log("rare spawn points spread out:", capped)
+
+    # ---- WoW Forever delta (QuestieDB): levels/ranks/names, friendliness, spawns, new mobs
+    delta = load_forever_delta(src["qdb"])
+    resp_by_npc = {int(i): float(r) for i, r in db.query(
+        "SELECT id, AVG((spawntimesecsmin + spawntimesecsmax) / 2) FROM creature GROUP BY id")}
+    vm_output = {p[0] for p in placed}           # mobs that had open-world spawns before the delta
+    forever = collections.Counter()
+    changed, added, dropped = set(), set(), set()
+    unmapped = collections.Counter()
+
+    def delta_record(base, ops):
+        """Scalars after the delta; spawn operations in order."""
+        rec, spawn_ops = dict(base), []
+        for field, op, value in ops:
+            if field == "spawns":
+                spawn_ops.append((op, value))
+            elif op == "set":
+                rec[field] = value
+        return rec, spawn_ops
+
+    def to_ui(points):
+        out = []
+        for zone, x, y in points:
+            z = maps.by_area.get(zone)
+            if z is None or not (0 <= x <= 1 and 0 <= y <= 1):
+                unmapped[zone] += 1
+                continue
+            out.append((z[0], x, y))
+        return out
+
+    def apply_spawn_ops(current, spawn_ops, weight, resp):
+        """current: [(ui, x, y, w, resp)]; set replaces, add appends, remove drops points
+        within half a map percent of a removed point."""
+        for op, value in spawn_ops:
+            pts = to_ui(spawn_points(value))
+            if op == "set":
+                current = [(ui, x, y, weight, resp) for ui, x, y in pts]
+            elif op == "add":
+                current = current + [(ui, x, y, weight, resp) for ui, x, y in pts]
+            else:
+                current = [c for c in current if not any(
+                    c[0] == ui and abs(c[1] - x) < 0.005 and abs(c[2] - y) < 0.005 for ui, x, y in pts)]
+        return current
+
+    def friendly_or_flagged(rec):
+        return bool(rec.get("friendlyToFaction")) or bool(rec.get("npcFlags"))
+
+    by_npc = collections.defaultdict(list)
+    for npc, w, resp, ui, x, y in placed:
+        by_npc[npc].append((ui, x, y, w, resp))
+    qkeys = ("name", "minLevelHealth", "maxLevelHealth", "minLevel", "maxLevel", "rank", "spawns",
+             "waypoints", "zoneID", "questStarts", "questEnds", "factionID", "friendlyToFaction",
+             "subName", "npcFlags")
+    for npc, ops in sorted(delta["npc"].items()):
+        if npc in ct:
+            if npc not in mobs:
+                continue                      # filtered out on VMaNGOS data (vendors, critters...)
+            m = mobs[npc]
+            rec, spawn_ops = delta_record({}, ops)
+            if friendly_or_flagged(rec):
+                del mobs[npc]
+                by_npc.pop(npc, None)
+                if npc in vm_output:
+                    dropped.add(npc)
+                continue
+            before = (m["name"], m["lmin"], m["lmax"], m["rank"])
+            if isinstance(rec.get("name"), str) and rec["name"]:
+                m["name"] = rec["name"]
+            if isinstance(rec.get("minLevel"), int) and rec["minLevel"] > 0:
+                m["lmin"] = rec["minLevel"]
+            if isinstance(rec.get("maxLevel"), int) and rec["maxLevel"] > 0:
+                m["lmax"] = rec["maxLevel"]
+            m["lmax"] = max(m["lmax"], m["lmin"])
+            if isinstance(rec.get("rank"), int):
+                m["rank"] = rec["rank"]
+            if m["rank"] not in KEEP_RANKS or m["lmax"] > MAX_LEVEL:
+                del mobs[npc]
+                by_npc.pop(npc, None)
+                forever["dropped as boss/over level %d" % MAX_LEVEL] += 1
+                continue
+            if (m["name"], m["lmin"], m["lmax"], m["rank"]) != before:
+                m["health"] = health_at(m["ucls"], m["hpm"], m["lmax"]) or m["health"]
+                changed.add(npc)
+                forever["changed name/level/rank"] += 1
+            if spawn_ops:
+                cur = by_npc.get(npc, [])
+                resp = (sum(c[4] for c in cur) / len(cur)) if cur else resp_by_npc.get(npc, 300.0)
+                by_npc[npc] = apply_spawn_ops(cur, spawn_ops, 1.0, resp or 300.0)
+                changed.add(npc)
+                forever["changed spawns"] += 1
+        else:
+            q = qnpc.get(npc)
+            base = {qkeys[i - 1]: v for i, v in q.items()} if isinstance(q, dict) else {}
+            rec, spawn_ops = delta_record(base, ops)
+            lmin, lmax = rec.get("minLevel"), rec.get("maxLevel")
+            lmin = lmin if isinstance(lmin, int) and lmin > 0 else None
+            lmax = lmax if isinstance(lmax, int) and lmax > 0 else None
+            if lmin is None and lmax is None:
+                forever["new: no levels"] += 1
+                continue
+            lmin, lmax = lmin or lmax, max(lmax or lmin, lmin or lmax)
+            if friendly_or_flagged(rec):
+                forever["new: friendly or flagged"] += 1
+                continue
+            # The delta often leaves friendliness unstated for new copies of town NPCs: drop a
+            # new mob whose name VMaNGOS only has on friendly, flagged or civilian NPCs.
+            nm = (rec.get("name") or "").lower()
+            if nm and nm not in kept_names and excluded_names.get(nm, set()) & TOWN:
+                forever["new: same name as a VMaNGOS town NPC"] += 1
+                continue
+            rank = rec.get("rank") if isinstance(rec.get("rank"), int) else 0
+            if rank not in KEEP_RANKS or lmax > MAX_LEVEL:
+                forever["new: boss or over level %d" % MAX_LEVEL] += 1
+                continue
+            pts = apply_spawn_ops([(ui, x, y, 1.0, 300.0) for ui, x, y in to_ui(spawn_points(base.get("spawns")))],
+                                  spawn_ops, 1.0, 300.0)
+            pts = sorted(set(pts))            # Questie lists can repeat a point
+            if not pts:
+                forever["new: no spawns on a known map"] += 1
+                continue
+            if all(p[0] in CITIES for p in pts):
+                forever["new: only in capital cities"] += 1
+                continue
+            mobs[npc] = dict(name=rec.get("name") or "NPC %d" % npc, lmin=lmin, lmax=lmax, rank=rank,
+                             health=health_at(1, 1.0, lmax), gmin=None, gmax=None, loot=0, skin=0,
+                             ucls=1, hpm=1.0, new=True)
+            by_npc[npc] = pts
+            added.add(npc)
+    placed = [[npc, w, resp, ui, x, y] for npc, lst in by_npc.items() if npc in mobs
+              for ui, x, y, w, resp in lst]
+    log("Forever delta: changed %d, added %d, dropped as friendly/flagged %d; %s; unmapped spawn zones %s"
+        % (len(changed), len(added), len(dropped), dict(forever), dict(unmapped.most_common(8))))
+
     spawns = collections.defaultdict(list)   # (ui, cx, cy) -> [(npc, weight, respawn, x, y)]
     for npc, w, resp, ui, x, y in placed:
         cx, cy = min(GRID - 1, max(0, int(x * GRID))), min(GRID - 1, max(0, int(y * GRID)))
@@ -807,6 +1141,17 @@ def extract(db, src):
                 used_items.add(item)
         return lst, v
 
+    def all_items(store, entry, depth=0):
+        """Every item a loot table can produce, at any chance, references included."""
+        out = set()
+        for item, chance, count, quest, ref, rep in store.effective(entry):
+            if ref:
+                if depth < 8:
+                    out |= all_items(rl, ref, depth + 1)
+            else:
+                out.add(item)
+        return out
+
     out_mobs = {}
     for e in sorted(used_mobs):
         m = mobs[e]
@@ -814,8 +1159,61 @@ def extract(db, src):
         skin = None
         if m["skin"] and sl.has(m["skin"]):
             skin, _ = direct(sl, m["skin"])
-        out_mobs[e] = (m["name"], m["lmin"], m["lmax"], m["rank"], m["health"], m["gmin"], m["gmax"],
-                       int(round(v)), loot, skin)
+        out_mobs[e] = [m["name"], m["lmin"], m["lmax"], m["rank"], m["health"] or None, m["gmin"], m["gmax"],
+                       int(round(v)), loot, skin, None]
+
+    # ---- Forever extra drops: items QuestieDB's delta says a mob drops in Forever but that its
+    # VMaNGOS loot table does not have. Chances are unknown, so ids only.
+    extra_items = {}                                   # item -> (name, class) from the delta
+    droppers = collections.defaultdict(set)
+    for item, ops in delta["item"].items():
+        rec = {}
+        gen_set = None
+        for field, op, value in ops:
+            if field == "npcDrops":
+                ids = {int(i) for i in lua_list(value) if isinstance(i, (int, float))}
+                if op == "set":
+                    droppers[item] = set(ids)
+                elif op == "add":
+                    droppers[item] |= ids
+                else:
+                    droppers[item] -= ids
+            elif op == "set" and field in ("name", "class"):
+                rec[field] = value
+        extra_items[item] = (rec.get("name"), rec.get("class"))
+    n_extra, skipped_quest, skipped_noname = 0, 0, 0
+    loot_sets = {}
+    extra_by_mob = collections.defaultdict(list)
+    for item in sorted(droppers):
+        name, iclass = extra_items.get(item, (None, None))
+        vm = items.get(item)
+        if (vm and int(vm[6]) == 12) or iclass == 12:
+            skipped_quest += 1
+            continue
+        if not vm and not name:
+            skipped_noname += 1
+            continue
+        for npc in sorted(droppers[item]):
+            if npc not in out_mobs:
+                continue
+            m = mobs[npc]
+            if npc not in loot_sets:
+                loot_sets[npc] = all_items(cl, m["loot"]) if m["loot"] else set()
+            if item in loot_sets[npc]:
+                continue
+            extra_by_mob[npc].append(item)
+            n_extra += 1
+    extra_names = {}
+    for npc, lst in extra_by_mob.items():
+        out_mobs[npc][10] = lst
+        for item in lst:
+            if item in items:
+                used_items.add(item)
+            else:
+                extra_names[item] = extra_items[item][0]
+    forever["extraDrops"] = n_extra
+    log("Forever extra drops: %d on %d mobs (%d quest items and %d unnamed items skipped)"
+        % (n_extra, len(extra_by_mob), skipped_quest, skipped_noname))
 
     # ---- gathering nodes
     gt = latest(db.query("SELECT entry, patch, name, type, data0, data1 FROM gameobject_template "
@@ -843,7 +1241,7 @@ def extract(db, src):
         lst = [(i, min(c, 100.0)) for i, c in sorted(agg.items(), key=lambda kv: (-kv[1], kv[0])) if c >= MIN_CHANCE]
         objects[e] = [name, prof, skill, lst]
     event_g = {int(g) for g, ev in db.query("SELECT guid, event FROM game_event_gameobject") if int(ev) > 0}
-    gspawns = collections.defaultdict(list)
+    by_obj = collections.defaultdict(list)       # object -> [(ui, x, y, weight, respawn)]
     for guid, oid, mapid, wx, wy, rmin, rmax, sflags in db.query(
             "SELECT guid, id, map, position_x, position_y, spawntimesecsmin, spawntimesecsmax, spawn_flags "
             "FROM gameobject WHERE map IN (0, 1) AND patch_min <= %d AND patch_max >= %d" % (PATCH, PATCH)):
@@ -858,8 +1256,54 @@ def extract(db, src):
         if not hit:
             continue
         z, x, y = hit
-        cx, cy = min(GRID - 1, max(0, int(x * GRID))), min(GRID - 1, max(0, int(y * GRID)))
-        gspawns[(z[0], cx, cy)].append((oid, w, resp, x, y))
+        by_obj[oid].append((z[0], x, y, w, resp))
+
+    # Forever delta for herb and ore nodes. A delta spawn point gets the share of points that
+    # are up at once in VMaNGOS' pools for that node (same object, else same name), so the
+    # counts stay "expected nodes up" like the VMaNGOS ones; respawn likewise, else 300 s.
+    by_name = collections.defaultdict(list)
+    for oid, lst in by_obj.items():
+        by_name[objects[oid][0]].extend(lst)
+
+    def share(lst):
+        if not lst:
+            return 1.0, 300.0
+        return sum(c[3] for c in lst) / len(lst), sum(c[4] for c in lst) / len(lst)
+    node_changed, node_added = 0, 0
+    template_by_name = {}
+    for oid, o in sorted(objects.items()):
+        template_by_name.setdefault(o[0], o)
+    qokeys = ("name", "questStarts", "questEnds", "spawns", "zoneID", "factionID", "waypoints")
+    for oid, ops in sorted(delta["object"].items()):
+        if not any(f == "spawns" for f, _, _ in ops):
+            continue
+        if oid in gt:
+            if oid not in objects:
+                continue                      # not a herb or ore node
+            w, resp = share(by_obj.get(oid) or by_name.get(objects[oid][0]))
+            _, spawn_ops = delta_record({}, ops)
+            by_obj[oid] = apply_spawn_ops(by_obj.get(oid, []), spawn_ops, w, resp)
+            node_changed += 1
+        else:
+            q = qobj.get(oid)
+            base = {qokeys[i - 1]: v for i, v in q.items() if i <= len(qokeys)} if isinstance(q, dict) else {}
+            rec, spawn_ops = delta_record(base, ops)
+            tmpl = template_by_name.get(rec.get("name"))
+            if not tmpl:
+                continue                      # not a known herb or ore node
+            w, resp = share(by_name.get(tmpl[0]))
+            pts = apply_spawn_ops([(ui, x, y, w, resp) for ui, x, y in to_ui(spawn_points(base.get("spawns")))],
+                                  spawn_ops, w, resp)
+            if pts:
+                objects[oid] = list(tmpl)
+                by_obj[oid] = pts
+                node_added += 1
+    log("Forever delta nodes: %d objects respawned, %d new node objects" % (node_changed, node_added))
+    gspawns = collections.defaultdict(list)
+    for oid, lst in by_obj.items():
+        for ui, x, y, w, resp in lst:
+            cx, cy = min(GRID - 1, max(0, int(x * GRID))), min(GRID - 1, max(0, int(y * GRID)))
+            gspawns[(ui, cx, cy)].append((oid, w, resp, x, y))
     nodes, used_objects = [], set()
     for (ui, cx, cy), lst in sorted(gspawns.items()):
         total = sum(s[1] for s in lst)
@@ -887,8 +1331,14 @@ def extract(db, src):
     for i in sorted(used_items):
         it = items[i]
         out_items[i] = (it[2], int(it[3]), int(it[4]), int(it[5]))
+    for i, name in extra_names.items():
+        out_items[i] = (name, 1, 0, 0)           # not in VMaNGOS: quality/price unknown
+    summary = dict(changed=len(changed & set(out_mobs)), added=len(added & set(out_mobs)),
+                   dropped=len(dropped), extraDrops=n_extra)
+    log("forever summary:", summary)
     return dict(items=out_items, mobs=out_mobs, spots=spots, objects=objects, nodes=nodes,
-                forever_build=maps.build)
+                forever_build=maps.build, forever=summary,
+                examples=dict(changed=sorted(changed & set(out_mobs)), added=sorted(added & set(out_mobs))))
 
 
 # --------------------------------------------------------------------------- output
@@ -920,26 +1370,33 @@ def write_lua(res, src, out):
              % (vm, src["archive"], src["base_sha"]))
     L.append("-- Questie = Questie/QuestieDB %s: WoW Forever map bounds (client %s) and zone assignment."
              % (q, res.get("forever_build") or "?"))
-    L.append("-- items[id] = { name, quality, sellPrice, bonding }")
-    L.append("-- mobs[id] = { name, minLevel, maxLevel, rank, healthAtMaxLevel, minCoin, maxCoin, worldDropValue, loot, skinning }")
+    L.append("-- Forever delta = Questie/QuestieDB %s src/corrections/Forever: generated delta-base, then authored"
+             % q)
+    L.append("--   fixes, applied on top of VMaNGOS (names, levels, ranks, friendliness, spawns, new mobs, drops).")
+    L.append("-- items[id] = { name, quality, sellPrice, bonding }  (Forever-only items: quality 1, price 0)")
+    L.append("-- mobs[id] = { name, minLevel, maxLevel, rank, healthAtMaxLevel|nil, minCoin|nil, maxCoin|nil,")
+    L.append("--              worldDropValue, loot, skinning|nil, extraDrops|nil }  (extraDrops: Forever drops, chance unknown)")
     L.append("-- spots[i] = { uiMapID, cellX, cellY, meanX, meanY, { npcID, spawnCount, respawnSec, ... } }")
     L.append("local _, ns = ...")
     L.append("ns.data = {")
     L.append('  built = "%s",' % built)
-    L.append('  sources = "VMaNGOS %s, Questie %s",' % (vm[:7], q[:7]))
+    L.append('  sources = "VMaNGOS %s, Questie %s, QuestieDB Forever delta %s",' % (vm[:7], q[:7], q[:7]))
+    fv = res["forever"]
+    L.append("  forever = { changed = %d, added = %d, dropped = %d, extraDrops = %d },"
+             % (fv["changed"], fv["added"], fv["dropped"], fv["extraDrops"]))
     L.append("  items = {")
     for i, (name, ql, sell, bond) in sorted(res["items"].items()):
         L.append("[%d]={%s,%d,%d,%d}," % (i, lstr(name), ql, sell, bond))
     L.append("  },")
     L.append("  mobs = {")
     pairs = lambda p: (str(p[0]), num(p[1]))
+    opt = lambda x: "nil" if x is None else str(x)
     for e, m in sorted(res["mobs"].items()):
-        name, lmin, lmax, rank, hp, gmin, gmax, v, loot, skin = m
-        s = "[%d]={%s,%d,%d,%d,%d,%d,%d,%d,%s" % (e, lstr(name), lmin, lmax, rank, hp, gmin, gmax, v,
-                                                  flat(loot, pairs))
-        if skin is not None:
-            s += "," + flat(skin, pairs)
-        L.append(s + "},")
+        name, lmin, lmax, rank, hp, gmin, gmax, v, loot, skin, extra = m
+        L.append("[%d]={%s,%d,%d,%d,%s,%s,%s,%d,%s,%s,%s}," % (
+            e, lstr(name), lmin, lmax, rank, opt(hp), opt(gmin), opt(gmax), v, flat(loot, pairs),
+            "nil" if skin is None else flat(skin, pairs),
+            "nil" if not extra else "{" + ",".join(str(i) for i in extra) + "}"))
     L.append("  },")
     L.append("  spots = {")
     triple = lambda t: (str(t[0]), num(t[1]), str(int(round(t[2]))))

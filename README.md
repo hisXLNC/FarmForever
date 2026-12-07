@@ -17,6 +17,8 @@ For every farm spot it shows an estimate, and the three numbers it's made from:
 
 You don't have to kill or loot anything to get an estimate. Spots come from four places:
 - **The game database:** every mob spawn in the world, with each mob's loot table, coin, health and respawn time. Every spot about your level gets a figure before anyone has farmed it: what a kill is worth from its loot table at your auction house prices, how much walking the number of mobs there means, and no more kills an hour than they respawn.
+
+  The database is the original game's, updated with WoW: Forever's own changes: mobs whose levels, rank (Mine Spider is elite now) or spawns changed, about 350 mobs Forever added, and the items Forever says each mob drops. Drops Forever added show in a spot's tooltip with their prices, but nobody knows how often they drop, so they count for nothing until players loot them. The same goes for the spawns, respawns and coin of mobs Forever added: rough until players farm them. Zones Forever added (Zephyr's Isle, Riverglades, Mount Hyjal, Shen'dralas) aren't in any database yet; spots there come from players instead.
 - **Mobs you see:** their nameplates as you pass by, and mobs you hover over or target.
 - **Other players:** their sightings and farming are shared, so spots you've never been to are listed too. A spot other players discovered is marked **found**, and FarmForever tells you in chat when one beats the best of the rest (at most once an hour; switch it off in Settings).
 - **Popular farms from guides:** about 35 well-known open-world farms (elementals, cloth camps, skinning routes) for levels 5 to 60, marked *Guide* in blue. Guides say these come from the original game and aren't all confirmed in WoW: Forever, so real numbers replace them as soon as anyone sees or farms the mobs there.
@@ -157,6 +159,6 @@ Copyright (c) 2026 hisXLNC.
 
 The game database (`FarmForever/Data.lua`) is built by `tools/build_data.py` from:
 - the [VMaNGOS](https://github.com/vmangos/core) world database (GPL-2.0 or later), for mobs, loot tables, spawns and respawn times
-- [QuestieDB](https://github.com/Questie/QuestieDB)'s WoW: Forever map bounds and spawn positions (offered under GPL-3.0), to place spawns on Forever's maps
+- [QuestieDB](https://github.com/Questie/QuestieDB)'s WoW: Forever data (offered under GPL-3.0): its map bounds and spawn positions, to place spawns on Forever's maps, and its Forever changes to mobs, their spawns and drops
 
 The commits used are named at the top of the file.

@@ -17,8 +17,14 @@ end
 
 -- Top level -----------------------------------------------------------------
 check(type(d.built) == "string" and d.built:match("^%d%d%d%d%-%d%d%-%d%d$"), "built date %s", tostring(d.built))
-check(type(d.sources) == "string" and d.sources:match("VMaNGOS %x+") and d.sources:match("Questie %x+"),
-    "sources %s", tostring(d.sources))
+check(type(d.sources) == "string" and d.sources:match("VMaNGOS %x+") and d.sources:match("Questie %x+")
+    and d.sources:match("QuestieDB Forever delta %x+"), "sources %s", tostring(d.sources))
+local fv = d.forever
+if check(type(fv) == "table", "forever summary table") then
+    for _, k in ipairs({ "changed", "added", "dropped", "extraDrops" }) do
+        check(type(fv[k]) == "number" and fv[k] >= 0 and fv[k] % 1 == 0, "forever.%s = %s", k, tostring(fv[k]))
+    end
+end
 for _, k in ipairs({ "items", "mobs", "spots", "objects", "nodes" }) do
     check(type(d[k]) == "table", "%s is a table", k)
 end
@@ -45,22 +51,37 @@ local function checkLoot(list, what)
 end
 
 -- Mobs ----------------------------------------------------------------------
-local skinnable = 0
+local skinnable, extraMobs, extraDrops, newMobs = 0, 0, 0, 0
 for id, m in pairs(d.mobs) do
     local what = ("mob %d %s"):format(id, tostring(m[1]))
     check(type(m[1]) == "string" and m[1] ~= "", "%s name", what)
     check(m[2] >= 1 and m[3] >= m[2] and m[3] <= 63, "%s levels %s-%s", what, tostring(m[2]), tostring(m[3]))
     check(m[4] == 0 or m[4] == 1 or m[4] == 2 or m[4] == 4, "%s rank %s", what, tostring(m[4]))
-    check(m[5] > 0, "%s health %s", what, tostring(m[5]))
-    check(m[6] >= 0 and m[7] >= m[6], "%s coin %s-%s", what, tostring(m[6]), tostring(m[7]))
-    check(m[8] >= 0, "%s world drop value", what)
+    -- health and coin are nil for mobs that only exist in the Forever delta
+    check(m[5] == nil or m[5] > 0, "%s health %s", what, tostring(m[5]))
+    check((m[6] == nil) == (m[7] == nil), "%s coin min/max both set or both nil", what)
+    check(m[6] == nil or (m[6] >= 0 and m[7] >= m[6]), "%s coin %s-%s", what, tostring(m[6]), tostring(m[7]))
+    check(type(m[8]) == "number" and m[8] >= 0, "%s world drop value", what)
     checkLoot(m[9], what)
     if m[10] ~= nil then
         skinnable = skinnable + 1
         checkLoot(m[10], what .. " skinning")
         check(#m[10] > 0, "%s has an empty skinning list", what)
     end
-    check(m[11] == nil, "%s has extra fields", what)
+    if m[11] ~= nil then
+        extraMobs = extraMobs + 1
+        check(type(m[11]) == "table" and #m[11] > 0, "%s extraDrops is an empty or bad list", what)
+        local seen = {}
+        for i = 1, #m[9], 2 do seen[m[9][i]] = true end
+        for _, item in ipairs(m[11]) do
+            extraDrops = extraDrops + 1
+            check(type(item) == "number" and d.items[item] ~= nil, "%s extra drop %s missing from items", what, tostring(item))
+            check(not seen[item], "%s extra drop %s duplicated or already in its loot", what, tostring(item))
+            seen[item] = true
+        end
+    end
+    if m[6] == nil then newMobs = newMobs + 1 end
+    check(m[12] == nil, "%s has extra fields", what)
 end
 
 -- Spots ---------------------------------------------------------------------
@@ -179,6 +200,12 @@ for _ in pairs(perMap) do maps = maps + 1 end
 print(("Data.lua %s: %d mobs (%d skinnable), %d spots on %d maps, %d items, %d objects, %d nodes, %.0f KB")
     :format(d.sources, count(d.mobs), skinnable, #d.spots, maps, count(d.items), count(d.objects), #d.nodes, size / 1024))
 print(("spot respawn times within 1-30 min: %.1f%%"):format(100 * respOK / math.max(1, resp)))
+if fv then
+    print(("Forever delta: %d mobs changed, %d added (%d without VMaNGOS coin data), %d dropped as friendly, %d extra drops on %d mobs")
+        :format(fv.changed, fv.added, newMobs, fv.dropped, fv.extraDrops, extraMobs))
+    check(fv.extraDrops == extraDrops, "forever.extraDrops %d but %d extra drops listed", fv.extraDrops, extraDrops)
+    check(fv.added == newMobs, "forever.added %d but %d mobs without coin data", fv.added, newMobs)
+end
 check(size < 4 * 1024 * 1024, "file size %d over 4 MB", size)
 if failures > 0 then
     print(failures .. " check(s) failed")

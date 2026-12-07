@@ -228,7 +228,8 @@ function P.trend(id)
     return last.p / bp - 1, (bn and bn > 0 and last.n) and (last.n / bn - 1) or nil
 end
 
--- watched is every item worth keeping a history of: what mobs drop, and the guide's drops.
+-- watched is every item worth keeping a history of: what mobs drop (seen, and in the game
+-- database), and the guide's drops.
 function P.watched()
     local set = {}
     if ns.share and ns.share.dropIDs then
@@ -237,6 +238,8 @@ function P.watched()
     for _, g in ipairs(ns.GUIDE or {}) do
         for id in pairs(g.drops or {}) do set[id] = true end
     end
+    -- Everything the game database says mobs drop.
+    for id in pairs(ns.data and ns.data.items or {}) do set[id] = true end
     return set
 end
 

@@ -902,11 +902,13 @@ test("game database: loot tables, mob density and respawns make spots", function
         [5001] = { "Dense Boar", 29, 30, 0, 1100, 0, 0, 0, { 4306, 50 } },      -- a beast: no coin, silk half the time
         [5002] = { "Lone Ogre", 30, 30, 0, 1100, 100, 300, 0, { 4306, 50 } },   -- 2c coin a kill on average
         [5003] = { "Ogre Lord", 31, 31, 1, 4000, 500, 900, 0, { 4306, 100 } },  -- elite
-        [5004] = { "Old Wolf", 50, 50, 0, 3000, 0, 0, 0, { 4306, 100 } } },     -- far above you
+        [5004] = { "Old Wolf", 50, 50, 0, 3000, 0, 0, 0, { 4306, 100 } },      -- far above you
+        [5005] = { "Forever Raider", 30, 30, 0, nil, nil, nil, 0, {}, nil, { 4306 } } }, -- added by WoW: Forever
         spots = { { 1429, 2, 2, 0.25, 0.25, { 5001, 16, 300 } },
                   { 1429, 3, 3, 0.35, 0.35, { 5002, 2, 300 } },
                   { 1429, 7, 7, 0.75, 0.75, { 5003, 10, 300 } },
-                  { 1429, 8, 8, 0.85, 0.85, { 5004, 10, 300 } } } }
+                  { 1429, 8, 8, 0.85, 0.85, { 5004, 10, 300 } },
+                  { 1429, 5, 5, 0.55, 0.55, { 5005, 8, 300 } } } }
     local s = ns.stats()
     local by = {}
     for _, row in ipairs(ns.rank.spots(ns.db, ns.char, s, ns.price, {})) do by[row.key] = row end
@@ -922,6 +924,10 @@ test("game database: loot tables, mob density and respawns make spots", function
         "two ogres back every 5 minutes cap you at 24 kills: " .. tostring(sparse.theory))
     check(not by["1429:7:7"], "elites hidden")
     check(not by["1429:8:8"], "mobs far above you left out")
+    local new = by["1429:5:5"]
+    check(new and near(new.mobs[1].perKill, ns.calc.coinGuess(30), 0.01), "a mob Forever added: usual coin, unknown drops count nothing yet")
+    check(ns.rank.dataMob(5005).extra[1] == 4306 and new.mobs[1].th.ttk > 0, "its Forever drops are known, and its health guessed")
+    check(new.spawns == ns.rank.NEW_MOB_SPAWNS and new.mobs[1].rough, "sightings of a new mob count as a few spawns, marked rough: " .. tostring(new.spawns))
     -- The auction house moves the ranking: Silk on the AH at 2g makes the boars worth more.
     local before = dense.theory
     ns.prices.record(4306, 20000, time(), 50)

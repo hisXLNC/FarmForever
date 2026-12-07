@@ -284,6 +284,20 @@ local function spotTooltip(owner, row)
         for _, d in ipairs(drops) do
             GameTooltip:AddDoubleLine("  " .. ns.itemName(d.id), ("%.0f%% of kills, %s each"):format(math.min(d.per, 1) * 100, C.money(ns.price(d.id))), 1, 1, 1, 0.8, 0.8, 0.8)
         end
+        -- Drops WoW: Forever added, whose chance nobody knows yet.
+        local extra = m.fromData and dm and dm.extra
+        if m.rough then
+            GameTooltip:AddLine("  WoW: Forever added this mob, so how many there are, how fast they come back and what they drop are rough until players farm it.", 0.6, 0.8, 1, true)
+        end
+        if extra and #extra > 0 then
+            local list = {}
+            for _, id in ipairs(extra) do list[#list + 1] = { id = id, p = ns.price(id) } end
+            table.sort(list, function(a, b) return a.p > b.p or (a.p == b.p and a.id < b.id) end)
+            local names = {}
+            for i = 1, math.min(4, #list) do names[#names + 1] = ns.itemName(list[i].id) .. " " .. C.money(list[i].p) end
+            GameTooltip:AddLine("  Also drops in WoW: Forever (chance not known yet): " .. table.concat(names, ", ")
+                .. (#extra > 4 and (" and " .. (#extra - 4) .. " more") or ""), 0.6, 0.8, 1, true)
+        end
     end
     GameTooltip:AddLine(" ")
     if row.trip then GameTooltip:AddLine(("About %d minutes to get there, by Polestar's travel planner."):format(math.floor(row.trip / 60 + 0.5)), 0.8, 0.8, 0.8, true) end

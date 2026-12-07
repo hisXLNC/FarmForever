@@ -50,6 +50,9 @@ end
 R.DATA_KILLS = 20      -- how many looted kills the loot table counts as, until real loot outweighs it
 R.TYPICAL_SPAWNS = 8   -- spawns in a spot (a 10th of the map each way) the walking time setting is for
 R.MIN_RESPAWN = 60
+-- Mobs WoW: Forever added come with every place anyone saw one, not real spawn points, so they
+-- count as at most this many in a spot.
+R.NEW_MOB_SPAWNS = 4
 local RANK_CLS = { [0] = "normal", [1] = "elite", [2] = "rareelite", [3] = "worldboss", [4] = "rare" }
 
 local mobCache, cacheFor = {}, nil
@@ -63,10 +66,12 @@ function R.dataMob(npc)
     if m then return m end
     m = { name = d.name or d[1], min = d.min or d[2], max = d.max or d[3], rank = d.rank or d[4] or 0,
         health = d.health or d[5], minCoin = d.minCoin or d[6], maxCoin = d.maxCoin or d[7],
-        world = d.worldDropValue or d[8] or 0, loot = d.loot or d[9] or {}, skin = d.skinning or d[10], hp = {} }
+        world = d.worldDropValue or d[8] or 0, loot = d.loot or d[9] or {}, skin = d.skinning or d[10],
+        extra = d.extraDrops or d[11], hp = {} }
     m.min, m.max = m.min or m.max, m.max or m.min
     if not m.max then return end
     m.cls = RANK_CLS[m.rank] or "normal"
+    m.new = m.minCoin == nil -- added by WoW: Forever, so not in the original game's database
     if m.health and m.health > 0 then m.hp[m.max] = m.health end
     mobCache[npc] = m
     return m
@@ -80,7 +85,9 @@ end
 
 -- dataValue is what a kill should be worth from the database: its coin, its loot table (each
 -- item's chance) and the odd world drop, plus its skins when you know Skinning; at your prices.
--- Also returns each item's chance a kill.
+-- Also returns each item's chance a kill. A mob with no coin figure (one WoW: Forever added)
+-- gets the usual coin for its level. Drops Forever added (m.extra) have no known chance yet, so
+-- they count for nothing until players loot them.
 function R.dataValue(m, price, me)
     local items = {}
     local function add(list, times)
@@ -237,6 +244,7 @@ function R.spots(db, char, me, price, opts)
         for i = 1, #list, 3 do
             local npc, count, respawn = list[i], list[i + 1] or 1, list[i + 2] or 300
             local dm = R.dataMob(npc)
+            if dm and dm.new then count = math.min(count, R.NEW_MOB_SPAWNS) end
             if dm and dm.max >= level - 12 and dm.max <= level + 5 and dm.cls ~= "worldboss" then
                 s = s or spot(n[1], n[2], n[3])
                 s.mx, s.my = n[4], n[5]
@@ -302,7 +310,7 @@ function R.spots(db, char, me, price, opts)
                 mobs[#mobs + 1] = { npc = npc, info = info, name = info.name or ("mob " .. npc), th = th, perKill = valuePerKill,
                     w = w, status = status, why = why, yourTTK = m.ownKills > 0 and m.ownCombat / m.ownKills or nil,
                     drops = d.kills, ownKills = m.ownKills, spawns = sp and sp.count, respawn = sp and sp.respawn,
-                    fromData = dm and d.kills < R.DATA_KILLS or nil }
+                    fromData = dm and d.kills < R.DATA_KILLS or nil, rough = dm and dm.new and d.kills < R.DATA_KILLS or nil }
             end
         end
         if #mobs > 0 then
