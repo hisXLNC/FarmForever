@@ -749,6 +749,37 @@ test("/ff check reports what works", function()
     check(not FarmForeverCheck.box.text:find("|c", 1, true), "copyable text has no colour codes")
 end)
 
+test("kill speed is learned from real fights, yours and other players'", function()
+    local W, ns = fresh()
+    local L, C = ns.learn, ns.calc
+    local s = ns.stats()
+    check(s.speed == 1 and not s.speedFrom, "no fights yet: the formula as it is")
+    local info = { name = "Thornweaver", min = 30, max = 30, cls = "normal", hp = { [30] = 1150 }, at = {} }
+    ns.db.mobs[4280] = info
+    local plain = {}
+    for k, v in pairs(s) do plain[k] = v end
+    plain.speed = nil
+    local should = C.theory(plain, info, 30, 0, 0).ttk
+    -- Other players of your class say they kill at 80% of the formula's speed.
+    for i = 1, 3 do
+        check(ns.share.decode("W" .. i .. "-R", "K|WARRIOR|Arms|31|800|50"), "speed message read")
+    end
+    check(not ns.share.decode("Z-R", "K|WARRIOR|Arms|31|9000|50"), "silly speed ignored")
+    check(not ns.share.decode("Z-R", "K|HACKER|Arms|31|900|50"), "unknown class ignored")
+    ns.db.crowd["Mage-R"] = { t = time(), recs = {}, speed = { class = "MAGE", plvl = 30, r = 2.0, k = 99 } }
+    s = ns.readStats()
+    check(near(s.speed, 0.8) and s.speedFrom == "3 players like you", "players like you: " .. s.speed .. " " .. tostring(s.speedFrom))
+    check(near(C.theory(s, info, 30, 0, 0).ttk, should / 0.8, 0.01), "kills take longer by that much")
+    -- 40 kills of your own, each taking twice what the formula says: you kill at 50% of its speed.
+    ns.char.kills["4280:30:1429:4:6"] = { npc = 4280, plvl = 30, map = 1429, cx = 4, cy = 6, kills = 40, combat = should * 2 * 40,
+        farm = should * 2 * 40 + 400, coin = 0, deaths = 0, items = {} }
+    s = ns.readStats()
+    check(near(s.speed, 0.5, 0.01) and s.speedFrom == "your own fights", "your own fights win: " .. s.speed)
+    local line = L.encode(s)
+    check(line and line:match("^K|WARRIOR|Arms|30|500|40$"), "shared: " .. tostring(line))
+    check(near(L.ownSpeed(ns.stats()), 0.5, 0.01), "own speed not fooled by the correction itself")
+end)
+
 test("settings from an older version gain new options", function()
     package.loaded.wow = nil
     FarmForeverDB = { schema = 1, settings = { share = false } }

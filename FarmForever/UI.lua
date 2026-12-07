@@ -327,6 +327,9 @@ local function headline()
     end
     local who = ("Level %d %s%s"):format(s.level or 0, s.spec and (s.spec .. " ") or "", class)
     local line = ("%s, item level %d. You should deal about %d damage a second (%s)."):format(who, s.ilvl or 0, dps, how)
+    if s.speedFrom and s.speed and math.abs(s.speed - 1) >= 0.02 then
+        line = line .. (" |cffaaaaaa(%d%% of the stats formula, learned from %s)|r"):format(s.speed * 100 + 0.5, s.speedFrom)
+    end
     -- How your real kill speed compares, from fights at about your level.
     local should, took = 0, 0
     for _, row in ipairs(data) do

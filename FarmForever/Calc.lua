@@ -99,7 +99,8 @@ function C.theoryDPS(s)
         dps, how = melee, "melee"
     end
     if dps < 1 then dps, how = interp(CASTER_DPS, level), "a typical character" end
-    return dps, how
+    -- Corrected by how fast you and players like you really kill (Learn.lua).
+    return dps * (s.speed or 1), how
 end
 
 -- levelPenalty: mobs above your level dodge, resist and are missed more often.

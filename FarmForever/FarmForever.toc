@@ -18,6 +18,7 @@ Track.lua
 Share.lua
 Guide.lua
 Rank.lua
+Learn.lua
 Route.lua
 Overlay.lua
 Settings.lua

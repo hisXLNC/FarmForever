@@ -62,6 +62,7 @@ function ns.readStats()
         if s[k] == nil then s[k] = v end
     end
     s.t = time()
+    if ns.learn then s.speed, s.speedFrom = ns.learn.speedFactor(s) end
     ns.char.stats = s
     return s
 end
