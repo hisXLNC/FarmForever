@@ -284,8 +284,17 @@ end
 local function send(line)
     local api = C_ChatInfo and C_ChatInfo.SendAddonMessage
     local id = channelId()
-    if id then ns.call(api, ns.PREFIX, line, "CHANNEL", id) end
-    if ns.call(IsInGuild) then ns.call(api, ns.PREFIX, line, "GUILD") end
+    local function tell(kind, target)
+        local ok, result = pcall(api, ns.PREFIX, line, kind, target)
+        -- The game answers true or 0 when a message went out.
+        if ok and (result == nil or result == true or result == 0) then
+            ns.note("sent")
+        else
+            ns.note("sendFailed", tostring(ok and result or "error"))
+        end
+    end
+    if id then tell("CHANNEL", id) end
+    if ns.call(IsInGuild) then tell("GUILD") end
 end
 
 -- What to send: your most farmed records from the last 30 days, and your dungeon runs.
@@ -395,7 +404,10 @@ ns.on("CHAT_MSG_ADDON", function(prefix, text, _, sender)
         end
         return
     end
-    if S.decode(sender, text) and ns.refreshSoon then ns.refreshSoon() end
+    if S.decode(sender, text) then
+        ns.note("received")
+        if ns.refreshSoon then ns.refreshSoon() end
+    end
 end)
 
 -- players counts how many players have shared data, and how many in the last day.

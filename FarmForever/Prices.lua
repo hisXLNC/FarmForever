@@ -286,6 +286,7 @@ local function readScan()
             end
             local book = P.book()
             book.scanned, book.items = now, n
+            ns.note("scanRead", n)
             reading = false
             ns.print(("auction house read: prices for %d items."):format(n))
             if ns.share and ns.share.pricesChanged then ns.share.pricesChanged() end
@@ -301,7 +302,10 @@ ns.on("AUCTION_HOUSE_SHOW", function()
     -- list still arrives here.
     if ns.db.settings.autoScan and (not book.scanned or time() - book.scanned > 15 * 60) then
         C_Timer.After(1, function()
-            if C_AuctionHouse and C_AuctionHouse.ReplicateItems then ns.call(C_AuctionHouse.ReplicateItems) end
+            if C_AuctionHouse and C_AuctionHouse.ReplicateItems then
+                ns.note("scanAsked")
+                ns.call(C_AuctionHouse.ReplicateItems)
+            end
         end)
     end
 end)
@@ -313,6 +317,7 @@ end)
 -- Searches at the auction house (yours, or another addon's) give the cheapest price of each
 -- item shown. Those only ever lower the price if your scan is from today.
 local function fromBrowse(results)
+    if results and #results > 0 then ns.note("browse") end
     local now = time()
     for _, r in ipairs(results or {}) do
         local id = r.itemKey and r.itemKey.itemID

@@ -689,10 +689,12 @@ SlashCmdList.FARMFOREVER = function(msg)
     elseif cmd == "new" then
         ns.resetSession()
         ns.print("new session started.")
+    elseif cmd == "check" then
+        ns.showCheck()
     elseif cmd == "go" or cmd == "best" then
         ns.goBest()
     elseif cmd == "help" then
-        ns.print("/ff opens the window. /ff go: route to your best farm spot (with TomTom's arrow when installed). /ff settings: all the options. /ff overlay: show or hide the overlay. /ff new: start a new session. /ff share on|off: share data with other players. /ff vendor: switch between auction house and vendor prices. /ff overhead <seconds>: time per kill spent looting and walking (now " .. ns.db.settings.overhead .. ").")
+        ns.print("/ff opens the window. /ff check: what works on this game client. /ff go: route to your best farm spot (with TomTom's arrow when installed). /ff settings: all the options. /ff overlay: show or hide the overlay. /ff new: start a new session. /ff share on|off: share data with other players. /ff vendor: switch between auction house and vendor prices. /ff overhead <seconds>: time per kill spent looting and walking (now " .. ns.db.settings.overhead .. ").")
     else
         FarmForever_Toggle()
     end

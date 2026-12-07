@@ -712,6 +712,43 @@ test("farm spots list their main drops with auction house prices", function()
     check(ns._ui.dropsText({ main = {} }):match("coin only"), "coin-only spots say so")
 end)
 
+test("/ff check reports what works", function()
+    local W, ns = fresh()
+    local function state(what)
+        for _, l in ipairs(ns.checkReport()) do
+            if l.what == what then return l.state:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""), l.detail end
+        end
+    end
+    check(state("Your character") == "OK", "character read")
+    check(state("Seeing mobs") == "not seen yet", "nothing seen yet")
+    check(state("Reading the auction house") == "not seen yet", "auction house not tried")
+    target(W, MOB, 30)
+    kill(W, "Creature-0-1-2-3-4280-0400", 12, 250)
+    check(state("Seeing mobs") == "OK" and state("Counting kills from loot") == "OK", "mobs and kills seen")
+    local st, detail = state("Reading coin per corpse")
+    check(st == "OK" and detail:match("loot window"), "coin from the loot window: " .. tostring(detail))
+    -- The auction house asked but the list never comes: a problem.
+    W.fire("AUCTION_HOUSE_SHOW")
+    W.advance(2)
+    check(state("Reading the auction house") == "problem", "asked but nothing arrived is a problem")
+    W.replicate = { { id = 4306, count = 5, buyout = 500 } }
+    W.fire("REPLICATE_ITEM_LIST_UPDATE")
+    W.advance(5)
+    check(state("Reading the auction house") == "OK", "read once the list arrives")
+    check(state("Sharing channel") == "OK" and state("Sending") == "OK", "channel joined and hello sent")
+    ns.share.decode("X-R", "M|4280|30|28|WARRIOR|1429|4|6|10|100|300|200|0|30|31|normal|1150|Mob")
+    W.fire("CHAT_MSG_ADDON", ns.PREFIX, "M|4281|30|28|WARRIOR|1429|4|6|10|100|300|200|0|30|31|normal|1150|Mob", "CHANNEL", "Other-TestRealm")
+    check(state("Receiving") == "OK", "received a message")
+    W.secret = { [MOB] = true }
+    W.unit.target = { guid = MOB, level = 30, name = "x", hp = 5 }
+    W.fire("PLAYER_TARGET_CHANGED")
+    local _, hidden = state("Hidden (\"secret\") values")
+    check(hidden:match("hid %d+ values"), "secret values counted: " .. hidden)
+    SlashCmdList.FARMFOREVER("check")
+    check(FarmForeverCheck and FarmForeverCheck:IsShown() and FarmForeverCheck.box.text:match("^FarmForever .* check"), "check window with copyable text")
+    check(not FarmForeverCheck.box.text:find("|c", 1, true), "copyable text has no colour codes")
+end)
+
 test("settings from an older version gain new options", function()
     package.loaded.wow = nil
     FarmForeverDB = { schema = 1, settings = { share = false } }

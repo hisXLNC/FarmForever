@@ -57,6 +57,8 @@ function ns.learnMob(unit)
     if not level then return end
     local info = ns.db.mobs[npc] or { hp = {}, at = {} }
     ns.db.mobs[npc] = info
+    ns.note("mobSeen")
+    if unit:find("^nameplate") then ns.note("mobNameplate") end
     info.heard = nil -- seen with your own eyes now; other players' reports no longer change it
     info.name = ns.call(UnitName, unit) or info.name
     info.cls = ns.call(UnitClassification, unit) or info.cls
@@ -65,6 +67,7 @@ function ns.learnMob(unit)
     local hp = ns.call(UnitHealthMax, unit)
     if hp and hp > 0 and level > 0 and (hp ~= 100 or level <= 5) then -- 100 can mean "100%"
         info.hp[level] = math.max(info.hp[level] or 0, hp)
+        ns.note("mobHealth")
     end
     local map, cx, cy = ns.whereAmI()
     if map then
@@ -148,6 +151,7 @@ local function countKill(guid, npc)
     end
     looted[guid] = r
     r.kills = r.kills + 1
+    ns.note("kill")
     sessionKill()
 
     -- Kill time: the last fight, shared evenly between the corpses looted after it.
@@ -203,6 +207,7 @@ ns.on("LOOT_SLOT_CLEARED", function(slot)
             local session = into ~= ns.run and ns.session() or nil
             if entry.money then
                 into.coin = (into.coin or 0) + src.qty
+                if src.qty > 0 then ns.note("coinBySource") end
                 lootCoinSeen = lootCoinSeen + src.qty
                 if session then session.coin = session.coin + src.qty end
             elseif entry.id then
@@ -221,6 +226,7 @@ ns.on("LOOT_CLOSED", function()
     -- If the game didn't say how much coin each corpse held, use how much richer you got.
     local gained = (ns.call(GetMoney) or 0) - lootMoney - lootCoinSeen
     if gained > 0 and lootCoinSeen == 0 then
+        ns.note("coinByMoney")
         local corpses = {}
         for guid in pairs(lootCorpses) do
             if looted[guid] then corpses[#corpses + 1] = looted[guid] end

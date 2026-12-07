@@ -12,7 +12,10 @@ ns.GRID = 10                     -- each map is split into GRID x GRID farm spot
 -- ("secret values"), mostly in combat. Anything hidden is treated as unknown.
 function ns.known(v)
     if v == nil then return nil end
-    if issecretvalue and issecretvalue(v) then return nil end
+    if issecretvalue and issecretvalue(v) then
+        if ns.note then ns.note("secret") end
+        return nil
+    end
     return v
 end
 
@@ -97,9 +100,11 @@ function ns.recKey(npc, plvl, map, cx, cy) return npc .. ":" .. plvl .. ":" .. n
 -- whereAmI says which map and which part of it the player is in (nil inside dungeons).
 function ns.whereAmI()
     local map = C_Map and ns.call(C_Map.GetBestMapForUnit, "player")
-    if not map then return end
-    local pos = ns.call(C_Map.GetPlayerMapPosition, map, "player")
-    if not pos then return end
+    local pos = map and ns.call(C_Map.GetPlayerMapPosition, map, "player")
+    if not pos then
+        if not ns.call(IsInInstance) then ns.note("noPosition") end -- dungeons have no map position
+        return
+    end
     local x, y = ns.call(pos.GetXY, pos)
     if not x or not y or (x == 0 and y == 0) then return end
     local g = ns.GRID
