@@ -254,9 +254,25 @@ test("prices: own scan, sharing and the vendor floor", function()
     W.fire("AUCTION_HOUSE_SHOW")
     W.advance(2)
     check(W.replicateAsked == 1, "asked the game for the auction list")
-    W.fire("REPLICATE_ITEM_LIST_UPDATE")
+    -- The game says the list changed over and over, as it arrives and as item details load.
+    local printed = #W.printed
+    for _ = 1, 10 do
+        W.fire("REPLICATE_ITEM_LIST_UPDATE")
+        W.advance(1)
+    end
     W.advance(5)
     check(ns.price(4306) == 570, "market price ignores the silly listing, less the 5% cut: " .. ns.price(4306))
+    local reads = 0
+    for i = printed + 1, #W.printed do
+        if W.printed[i]:match("auction house read") then reads = reads + 1 end
+    end
+    check(reads == 1, "read once, however often the game says the list changed: " .. reads)
+    W.fire("REPLICATE_ITEM_LIST_UPDATE")
+    W.advance(5)
+    for i = printed + 1, #W.printed do
+        if W.printed[i]:match("auction house read") then reads = reads - 1 end
+    end
+    check(reads == 0, "and not again a minute later")
     check(ns.price(2934) == 5, "grey items at vendor price")
     check(ns.price(3000) == 900, "never below vendor price")
     -- Another addon scanned 5 minutes later: no second request, but its list is read.

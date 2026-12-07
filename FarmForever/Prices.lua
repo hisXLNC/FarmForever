@@ -425,8 +425,19 @@ ns.on("AUCTION_HOUSE_SHOW", function()
     end
 end)
 
+-- The game says the list changed many times over: as it arrives in parts, and again as the
+-- details of each item load. So read it once it has gone quiet for a few seconds, and then not
+-- again until a new list could exist (the game gives one at most every 15 minutes).
+local SETTLE, READ_AGAIN = 3, 10 * 60
+local waiting = 0
 ns.on("REPLICATE_ITEM_LIST_UPDATE", function()
-    C_Timer.After(2, readScan) -- the list arrives in parts; read it once it has settled
+    local book = P.book()
+    if reading or (book.scanned and time() - book.scanned < READ_AGAIN) then return end
+    waiting = waiting + 1
+    local mine = waiting
+    C_Timer.After(SETTLE, function()
+        if mine == waiting then readScan() end
+    end)
 end)
 
 -- Searches at the auction house (yours, or another addon's) give the cheapest price of each
