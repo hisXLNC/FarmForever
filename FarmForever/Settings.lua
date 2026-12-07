@@ -165,6 +165,16 @@ local function build()
     y = y - 56
 
     y = heading(body, "Your data", y - 6)
+    local KEEP = { 1, 3, 7, 14, 30, 90, 365, 0 }
+    y = slider(body, y, "Keep the places log for", "How long the Places tab keeps the time you spent in each place, and what you killed and looted there.",
+        "placesKeepStep", 1, #KEEP, 1, function(v)
+            local days = KEEP[v] or 30
+            return days == 0 and "forever" or days == 1 and "today" or days == 365 and "a year" or (days .. " days")
+        end, function(v)
+            ns.db.settings.placesKeep = KEEP[v] or 30
+            ns.prunePlaces()
+        end)
+    y = y - 6
     button(body, 24, y, "Start a new session", 170, function() ns.resetSession() end)
     button(body, 204, y, "Forget other players' data", 190, function()
         confirm("FARMFOREVER_FORGET_CROWD", "Forget everything other players shared with you?", function()

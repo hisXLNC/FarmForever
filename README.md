@@ -48,9 +48,10 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
 
 ## Using it
 
-- `/ff` opens the window, which has **Farm spots**, **Gathering**, **Dungeons** and **History** tabs.
+- `/ff` opens the window, which has **Farm spots**, **Gathering**, **Dungeons**, **History** and **Places** tabs.
   - **Gathering** ranks herb and ore spots the same way, from what you and others gathered and every node in the game database, and marks the ones that need more skill than you have.
   - **History** lists your past sessions: where, how long, how many kills and what you made an hour.
+  - **Places** is a log of the time you spend in each place (zone and subzone), day by day, with your kills there and what you gained (coin, and items at what they sold for when you looted them). Time away (AFK) isn't counted. Settings > Your data sets how long it's kept: from today only to a year, or forever (30 days to start with).
   - Hover a spot to see each mob's kill time and value per kill, and its best drops.
   - Click a spot to route there. With [Polestar](https://www.curseforge.com/wow/addons/polestar) installed, its arrow takes you around the terrain, by flight path and boat when that's quicker, and lets go when you arrive. Otherwise [TomTom](https://www.curseforge.com/wow/addons/tomtom)'s arrow points the way. Either way the spot gets a pin on your map.
   - With Polestar, the **Trip** column says how long it takes to get there from where you are, and the list counts it: a spot a little richer but 40 minutes away doesn't beat a good one next door.

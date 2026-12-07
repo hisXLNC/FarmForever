@@ -78,6 +78,14 @@ local HISTORY_COLS = {
     { key = "gph", title = "Per hour", w = 100 },
     { key = "level", title = "Level", w = 60 },
 }
+local PLACES_COLS = {
+    { key = "day", title = "Day", w = 100 },
+    { key = "place", title = "Place", w = 300 },
+    { key = "time", title = "Time there", w = 90, tip = "Time you spent there that day. Time away (AFK) isn't counted." },
+    { key = "kills", title = "Kills", w = 60 },
+    { key = "gold", title = "Gained", w = 110, tip = "The coin you looted there, plus the items at what they sold for when you looted them." },
+    { key = "gph", title = "Per hour", w = 100 },
+}
 local DUNGEON_COLS = {
     { key = "name", title = "Dungeon", w = 230 },
     { key = "levels", title = "Levels seen", w = 90 },
@@ -356,7 +364,7 @@ end
 
 -- Filling the window ----------------------------------------------------------------------------
 
-local COLS = { spots = SPOT_COLS, gather = GATHER_COLS, dungeons = DUNGEON_COLS, history = HISTORY_COLS }
+local COLS = { spots = SPOT_COLS, gather = GATHER_COLS, dungeons = DUNGEON_COLS, history = HISTORY_COLS, places = PLACES_COLS }
 local function tab() return COLS[ns.db.settings.tab] and ns.db.settings.tab or "spots" end
 local function cols() return COLS[tab()] end
 
@@ -368,10 +376,65 @@ local function historyRows()
     return list
 end
 
+-- placesRows is the places log: each day, newest first, and each place that day, longest first.
+local MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
+local function dayName(day)
+    if day == date("%Y-%m-%d", time()) then return "Today" end
+    if day == date("%Y-%m-%d", time() - 86400) then return "Yesterday" end
+    local y, m, d = day:match("^(%d+)-(%d+)-(%d+)$")
+    return m and (tonumber(d) .. " " .. MONTHS[tonumber(m)]) or day
+end
+
+local function placesRows()
+    local list, days = {}, {}
+    for day in pairs(ns.char.places or {}) do days[#days + 1] = day end
+    table.sort(days, function(a, b) return a > b end)
+    for _, day in ipairs(days) do
+        local here = {}
+        for _, e in pairs(ns.char.places[day]) do
+            if e.sec >= 30 or (e.kills or 0) > 0 or (e.value or 0) > 0 then
+                here[#here + 1] = { day = day, zone = e.zone, sub = e.sub, sec = e.sec, kills = e.kills or 0, value = e.value or 0 }
+            end
+        end
+        table.sort(here, function(a, b) return a.sec > b.sec end)
+        for _, row in ipairs(here) do list[#list + 1] = row end
+    end
+    return list
+end
+
+local function placeName(row)
+    return (row.sub and row.sub ~= "") and (row.zone .. ": " .. row.sub) or row.zone
+end
+
+local function placeTime(sec)
+    return sec < 60 and "<1m" or duration(sec)
+end
+
+-- A place's gold an hour, once you've been there long enough for it to mean something.
+local function placeRate(row)
+    return (row.sec >= 300 and row.value > 0) and (row.value / row.sec * 3600) or nil
+end
+
+local function placesTooltip(owner, row)
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:AddLine(placeName(row))
+    GameTooltip:AddLine(dayName(row.day) .. ": " .. placeTime(row.sec) .. " there.", 1, 1, 1)
+    if row.kills > 0 then GameTooltip:AddLine(("%d kills."):format(row.kills), 1, 1, 1) end
+    if row.value > 0 then
+        local rate = placeRate(row)
+        GameTooltip:AddLine("Gained about " .. C.money(row.value) .. (rate and (", " .. C.money(rate) .. " an hour.") or "."), 1, 1, 1)
+    end
+    GameTooltip:AddLine("Coin, and items at what they sold for when you looted them. Time away (AFK) isn't counted.", 0.8, 0.8, 0.8, true)
+    GameTooltip:Show()
+end
+
 local function setRow(r, row)
     r.row = row
     local texts
-    if tab() == "history" then
+    if tab() == "places" then
+        texts = { dayName(row.day), placeName(row), placeTime(row.sec), row.kills > 0 and tostring(row.kills) or "",
+            row.value > 0 and ("|cffffd100" .. C.money(row.value) .. "|r") or "|cff777777-|r", gph(placeRate(row)) }
+    elseif tab() == "history" then
         texts = { date("%a %d %b %H:%M", row.start), spotPlace(row.spot), duration(row.sec), tostring(row.kills),
             "|cffffd100" .. C.money(row.value) .. "|r", gph(row.value / row.sec * 3600), tostring(row.level or "") }
     elseif tab() == "gather" then
@@ -493,6 +556,8 @@ function ns.refresh()
         data = ns.gather.spots(ns.db, ns.char, ns.readStats(), ns.price, opts)
     elseif tab() == "history" then
         data = historyRows()
+    elseif tab() == "places" then
+        data = placesRows()
     else
         data = ns.rank.spots(ns.db, ns.char, s, ns.price, opts)
     end
@@ -518,6 +583,7 @@ function ns.refresh()
             dungeons = "No dungeon runs at about your level yet. Runs you do, and runs other players share, show up here.",
             gather = "No gathering spots yet. Herb and ore nodes you or other players gather show up here.",
             history = "No finished sessions yet. A session ends 5 minutes after your last kill, or when you start a new one.",
+            places = "No places yet. The time you spend in each place, and what you kill and loot there, is logged here as you play.",
         })[tab()] or "Nothing here yet. Target or kill some mobs out in the world, and spots fill in as you and other players play.\nSpots you can't farm are hidden; tick the box above to see them.")
         emptyText:Show()
     else
@@ -532,6 +598,16 @@ function ns.refresh()
             if h.start >= time() - 7 * 86400 then week = week + h.value end
         end
         footer = ("Today: %s in %s. Last 7 days: %s. Values at the prices when each session ended."):format(C.money(today), duration(todaySec), C.money(week))
+    elseif tab() == "places" then
+        local sec, value, n = 0, 0, 0
+        local today = date("%Y-%m-%d", time())
+        for _, row in ipairs(data) do
+            if row.day == today then sec, value, n = sec + row.sec, value + row.value, n + 1 end
+        end
+        local keep = ns.db.settings.placesKeep or 30
+        footer = ("Today: %s in %d %s, %s gained. Time away (AFK) isn't counted. Kept %s; change it in Settings.")
+            :format(placeTime(sec), n, n == 1 and "place" or "places", C.money(value),
+                keep <= 0 and "forever" or keep == 1 and "for today only" or ("for " .. keep .. " days"))
     elseif #data > 0 then
         footer = ("%d %s, best first. Expected = by your stats until you or players like you farm there. Hover a row for details; drag column edges to resize.")
             :format(#data, ({ dungeons = "dungeons", gather = "gathering spots" })[tab()] or "spots")
@@ -563,7 +639,7 @@ function ns.refreshSoon()
     end)
 end
 
-ns._ui = { dropsText = dropsText, spotTooltip = spotTooltip } -- for tests
+ns._ui = { dropsText = dropsText, spotTooltip = spotTooltip, placesRows = placesRows } -- for tests
 
 -- Building the window ---------------------------------------------------------------------------
 
@@ -631,7 +707,7 @@ local function build()
     f.line2:SetWidth(W - 28)
     f.line2:SetJustifyH("LEFT")
 
-    for i, t in ipairs({ { "spots", "Farm spots" }, { "gather", "Gathering" }, { "dungeons", "Dungeons" }, { "history", "History" } }) do
+    for i, t in ipairs({ { "spots", "Farm spots" }, { "gather", "Gathering" }, { "dungeons", "Dungeons" }, { "history", "History" }, { "places", "Places" } }) do
         local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
         b:SetSize(104, 22)
         b:SetPoint("TOPLEFT", 12 + (i - 1) * 108, -78)
@@ -794,6 +870,7 @@ local function build()
         r:SetScript("OnEnter", function(self)
             if tab() == "dungeons" then dungeonTooltip(self, self.row)
             elseif tab() == "history" then historyTooltip(self, self.row)
+            elseif tab() == "places" then placesTooltip(self, self.row)
             else spotTooltip(self, self.row) end
         end)
         r:SetScript("OnLeave", function() GameTooltip:Hide() end)

@@ -152,6 +152,10 @@ function GetSpecialization() return 1 end
 function GetSpecializationInfo() return 71, "Arms" end
 function InCombatLockdown() return W.combat end
 function GetMoney() return W.money end
+W.zone, W.subzone, W.afk = "Stranglethorn Vale", "Venture Co. Base Camp", false
+function GetRealZoneText() return W.zone end
+function GetSubZoneText() return W.subzone end
+function UnitIsAFK() return W.afk end
 function IsInGuild() return false end
 function GetNumGroupMembers() return W.groupSize end
 

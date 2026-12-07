@@ -23,6 +23,84 @@ local function inDungeon()
     return inside and (kind == "party" or kind == "raid" or kind == "scenario"), kind
 end
 
+-- Places --------------------------------------------------------------------------------------
+-- The time you spend in each place (zone and subzone), and your kills and loot there, by day:
+--   ns.char.places = { ["2026-12-08"] = { ["Zone|Subzone"] = { zone, sub, sec, kills, value } } }
+-- Loot is valued at the price when you looted it. Days older than the setting are dropped.
+
+local PLACE_EVERY, PLACE_GAP = 5, 30  -- seconds between ticks; a longer gap (loading, frozen) isn't counted
+local placeAt, placeWhere
+
+local function placeHere()
+    local zone = ns.call(GetRealZoneText) or ns.call(GetZoneText)
+    if not zone or zone == "" then return nil end
+    local sub = ns.call(GetSubZoneText) or ""
+    if sub == zone then sub = "" end
+    return { zone = zone, sub = sub, key = zone .. "|" .. sub }
+end
+
+-- prunePlaces drops the days older than the setting (0 keeps them all).
+function ns.prunePlaces()
+    local keep = ns.db and ns.db.settings.placesKeep or 30
+    local places = ns.char and ns.char.places
+    if not places or keep <= 0 then return end
+    local cutoff = date("%Y-%m-%d", time() - keep * 86400)
+    for day in pairs(places) do
+        if day <= cutoff then places[day] = nil end
+    end
+end
+
+local function placeEntry(where)
+    if not where or not ns.char then return end
+    ns.char.places = ns.char.places or {}
+    local day = date("%Y-%m-%d", time())
+    local d = ns.char.places[day]
+    if not d then
+        d = {}
+        ns.char.places[day] = d
+        ns.prunePlaces()
+    end
+    local e = d[where.key]
+    if not e then
+        e = { zone = where.zone, sub = where.sub, sec = 0, kills = 0, value = 0 }
+        d[where.key] = e
+    end
+    return e
+end
+
+-- placeAdd adds kills or loot value to the place you're in.
+function ns.placeAdd(field, v)
+    local e = placeEntry(placeWhere or placeHere())
+    if e and v then e[field] = (e[field] or 0) + v end
+end
+
+-- placeTick gives the time since the last tick to where you were then. Time away (AFK) and
+-- gaps such as loading screens don't count.
+function ns.placeTick()
+    if not ns.char then return end
+    local t = now()
+    if placeAt and placeWhere and not ns.call(UnitIsAFK, "player") then
+        local dt = t - placeAt
+        if dt > 0 and dt <= PLACE_GAP then
+            local e = placeEntry(placeWhere)
+            if e then e.sec = e.sec + dt end
+        end
+    end
+    placeAt, placeWhere = t, placeHere()
+end
+
+function ns.placeNow() return placeWhere or placeHere() end
+
+C_Timer.NewTicker(PLACE_EVERY, function() ns.placeTick() end)
+for _, event in ipairs({ "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA" }) do
+    ns.on(event, function() ns.placeTick() end)
+end
+ns.on("PLAYER_ENTERING_WORLD", function()
+    placeAt, placeWhere = nil, nil
+    ns.prunePlaces()
+    ns.placeTick()
+end)
+
 -- record finds (or starts) this character's record for a mob at the current spot and level.
 local function record(npc)
     local map, cx, cy = ns.whereAmI()
@@ -175,6 +253,7 @@ local function countKill(guid, npc)
     if looted[guid] ~= nil then return looted[guid] end
     if lootedCount > 5000 then looted, lootedCount = {}, 0 end
     lootedCount = lootedCount + 1
+    ns.placeAdd("kills", 1)
 
     if ns.run then
         ns.run.kills = (ns.run.kills or 0) + 1
@@ -240,6 +319,11 @@ ns.on("LOOT_SLOT_CLEARED", function(slot)
     slots[slot] = nil
     for _, src in ipairs(entry.sources) do
         local into = countKill(src.guid, src.npc)
+        if entry.money then
+            ns.placeAdd("value", src.qty)
+        elseif entry.id then
+            ns.placeAdd("value", math.max(1, src.qty) * ns.price(entry.id))
+        end
         if into then
             local session = into ~= ns.run and ns.session() or nil
             if entry.money then
@@ -268,6 +352,7 @@ ns.on("LOOT_CLOSED", function()
     local gained = (ns.call(GetMoney) or 0) - lootMoney - lootCoinSeen
     if gained > 0 and lootCoinSeen == 0 then
         ns.note("coinByMoney")
+        if next(lootCorpses) then ns.placeAdd("value", gained) end
         local corpses = {}
         for guid in pairs(lootCorpses) do
             if looted[guid] then corpses[#corpses + 1] = looted[guid] end

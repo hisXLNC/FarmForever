@@ -453,6 +453,47 @@ test("window, overlay and settings open and fill in", function()
     SlashCmdList.FARMFOREVER("help")
 end)
 
+test("logs the time, kills and gold in each place, by day, and forgets old days", function()
+    local W, ns = fresh()
+    W.items[4306] = { name = "Silk Cloth", quality = 1, sell = 150 }
+    ns.price = function(id) return id == 4306 and 500 or 0 end
+    W.fire("PLAYER_ENTERING_WORLD")
+    local today = date("%Y-%m-%d", time())
+    local function at(sub) return (ns.char.places or {})[today] and ns.char.places[today]["Stranglethorn Vale|" .. sub] end
+    local start = at("Venture Co. Base Camp") and at("Venture Co. Base Camp").sec or 0
+    W.advance(60)
+    local camp = at("Venture Co. Base Camp")
+    check(camp and camp.sec - start >= 55 and camp.sec - start <= 61, "a minute there: " .. tostring(camp and camp.sec - start))
+    target(W, MOB, 30)
+    kill(W, "Creature-0-1-2-3-4280-0101", 15, 200, 4306)
+    check(camp.kills == 1 and camp.value == 700, "a kill, and its coin and silk: " .. camp.kills .. " " .. camp.value)
+    W.subzone = "Nesingwary's Expedition"
+    W.fire("ZONE_CHANGED")
+    W.advance(40)
+    local nes = at("Nesingwary's Expedition")
+    check(nes and nes.sec >= 35 and nes.sec <= 41, "moving on starts the next place: " .. tostring(nes and nes.sec))
+    local before = nes.sec
+    W.afk = true
+    W.advance(120)
+    check(nes.sec == before, "AFK time isn't counted")
+    W.afk = false
+    ns.db.settings.tab = "places"
+    SlashCmdList.FARMFOREVER("")
+    local rows = ns._ui.placesRows()
+    check(#rows == 2 and rows[1].sub == "Venture Co. Base Camp", "the Places tab lists both, longest first")
+    check(FarmForeverFrame.footer.text:match("^Today: %d+m in 2 places") and FarmForeverFrame.footer.text:match("for 30 days"),
+        "and today's total: " .. tostring(FarmForeverFrame.footer.text))
+    -- Old days go when they're older than the setting; 0 keeps them all.
+    ns.char.places["2020-01-01"] = { ["Duskwood|"] = { zone = "Duskwood", sub = "", sec = 600, kills = 0, value = 0 } }
+    ns.db.settings.placesKeep = 0
+    ns.prunePlaces()
+    check(ns.char.places["2020-01-01"], "kept forever")
+    ns.db.settings.placesKeep = 7
+    ns.prunePlaces()
+    check(not ns.char.places["2020-01-01"] and ns.char.places[today], "older than 7 days forgotten, today kept")
+    SlashCmdList.FARMFOREVER("")
+end)
+
 test("overlay opacity, and clicking through it unless you hold Alt", function()
     local W, ns = fresh()
     ns.setOverlay(true)
