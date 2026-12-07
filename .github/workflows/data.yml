@@ -59,6 +59,18 @@ jobs:
           sudo rm -rf /var/lib/mysql /etc/mysql
           sudo apt-get install -y mariadb-server mariadb-client p7zip-full
           sudo systemctl stop mariadb || true
+          # Their AppArmor profiles only let the server write under /var/lib/mysql, but the
+          # build runs its own server, as the runner user, in a folder of its own.
+          # Purging MySQL removes its profile file but can leave the profile loaded, so unload
+          # them by name.
+          profiles=/sys/kernel/security/apparmor/profiles
+          if sudo test -r "$profiles"; then
+            sudo cat "$profiles" | sed 's/ (.*)$//' | grep -iE 'mysql|maria' | while read -r name; do
+              echo "Unloading AppArmor profile $name"
+              printf '%s' "$name" | sudo tee /sys/kernel/security/apparmor/.remove >/dev/null || true
+            done
+          fi
+          sudo aa-status 2>/dev/null | grep -iE 'mysql|maria' || echo "No MySQL or MariaDB AppArmor profile loaded."
 
       - name: Game database from VMaNGOS and QuestieDB
         if: env.DATABASE == 'true'
