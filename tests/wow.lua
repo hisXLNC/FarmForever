@@ -176,7 +176,7 @@ function GetLootSourceInfo(i) return unpack(W.loot[i].sources) end
 C_Item = {
     GetItemInfo = function(id)
         local it = W.items[id]
-        if it then return it.name, nil, it.quality, 1, 1, "", "", 1, "", 0, it.sell end
+        if it then return it.name, nil, it.quality, 1, 1, "", "", 1, "", 0, it.sell, it.class or 7, 0, it.bind or 0 end
     end,
     RequestLoadItemDataByID = function() end,
 }

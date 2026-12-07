@@ -87,11 +87,24 @@ end
 
 -- priceText is an item's price: white when it's an auction house price, grey for vendor.
 local function priceText(id)
-    local p = ns.price(id)
-    local ah = not ns.db.settings.vendorOnly and ns.prices.auctionPrice(id)
-    if ah and ah >= p then return "|cffffffff" .. C.money(p) .. "|r" end
-    return "|cff999999" .. C.money(p) .. "|r"
+    local w = ns.prices.worth(id)
+    if not w then return "|cff777777?|r" end
+    if w.onAH then return "|cffffffff" .. C.money(w.value) .. "|r" end
+    return "|cff999999" .. C.money(w.value) .. "|r"
 end
+
+-- worthNote says where an item's value comes from, for tooltips.
+local function worthNote(id)
+    local w = ns.prices.worth(id)
+    if not w then return "" end
+    if w.onAH then
+        local bits = { w.from or "auction house", "listed " .. C.money(w.ah), "5% cut off" }
+        if w.keep and w.keep < 1 then bits[#bits + 1] = ("only %d for sale, counted at %d%%"):format(w.supply or 0, w.keep * 100 + 0.5) end
+        return table.concat(bits, ", ")
+    end
+    return "vendor" .. (w.why and (": " .. w.why) or "")
+end
+ns.worthNote = worthNote
 
 -- dropsText lists a spot's main drops with their prices, as many as fit.
 local function dropsText(row)
@@ -177,10 +190,9 @@ local function spotTooltip(owner, row)
             local move = ""
             if d.dp then move = (" %s%+d%%|r"):format(d.dp < -0.05 and "|cffff5555" or d.dp > 0.05 and "|cff55dd55" or "|cffaaaaaa", d.dp * 100) end
             if d.dn and d.dn >= 0.25 then move = move .. (" |cffffaa33%d%% more for sale|r"):format(d.dn * 100) end
-            local _, _, from = ns.prices.auctionPrice(d.id)
             local chance = d.per and (" |cffaaaaaa%s a kill|r"):format(d.per >= 1 and ("%.1f"):format(d.per) or (math.floor(d.per * 100 + 0.5) .. "%")) or ""
-            GameTooltip:AddDoubleLine("  " .. ns.itemName(d.id) .. chance,
-                priceText(d.id) .. " |cff888888" .. ((not ns.db.settings.vendorOnly and from) or "vendor") .. "|r" .. move, 1, 1, 1, 0.8, 0.8, 0.8)
+            GameTooltip:AddDoubleLine("  " .. ns.itemName(d.id) .. chance, priceText(d.id) .. move, 1, 1, 1, 0.8, 0.8, 0.8)
+            GameTooltip:AddLine("      " .. worthNote(d.id), 0.55, 0.55, 0.55)
         end
         GameTooltip:AddLine("Price changes are against the week before, from your auction house scans.", 0.6, 0.6, 0.6, true)
     end

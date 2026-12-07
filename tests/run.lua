@@ -251,7 +251,7 @@ test("prices: own scan, sharing and the vendor floor", function()
     check(W.replicateAsked == 1, "asked the game for the auction list")
     W.fire("REPLICATE_ITEM_LIST_UPDATE")
     W.advance(5)
-    check(ns.price(4306) == 600, "market price ignores the silly listing: " .. ns.price(4306))
+    check(ns.price(4306) == 570, "market price ignores the silly listing, less the 5% cut: " .. ns.price(4306))
     check(ns.price(2934) == 5, "grey items at vendor price")
     check(ns.price(3000) == 900, "never below vendor price")
     -- Another addon scanned 5 minutes later: no second request, but its list is read.
@@ -263,10 +263,31 @@ test("prices: own scan, sharing and the vendor floor", function()
     ns.share.decode("A-TestRealm", "P|TestRealm-Horde|" .. time() .. "|4306:800")
     ns.share.decode("B-TestRealm", "P|TestRealm-Horde|" .. time() .. "|4306:820")
     ns.share.decode("C-TestRealm", "P|TestRealm-Horde|" .. time() .. "|4306:99999")
-    check(ns.price(4306) == 820, "middle of shared prices: " .. ns.price(4306))
+    check(ns.price(4306) == 779, "middle of shared prices, less the cut: " .. ns.price(4306))
     ns.db.settings.vendorOnly = true
     ns.prices.forget()
     check(ns.price(4306) == 150, "vendor only")
+end)
+
+test("prices: bind on pickup, quest items and slow sellers", function()
+    local W, ns = fresh()
+    local P = ns.prices
+    W.items[100] = { name = "Soulbound Sword", quality = 2, sell = 500, bind = 1 }
+    W.items[101] = { name = "Rare Pattern", quality = 2, sell = 100 }
+    W.items[102] = { name = "Linen Cloth", quality = 1, sell = 13 }
+    W.items[103] = { name = "Kobold Head", quality = 1, sell = 0, class = 12 }
+    W.replicate = { { id = 100, count = 1, buyout = 50000 }, { id = 101, count = 1, buyout = 100000 },
+        { id = 102, count = 200, buyout = 200 * 100 }, { id = 103, count = 1, buyout = 999 } }
+    W.fire("AUCTION_HOUSE_SHOW")
+    W.advance(2)
+    W.fire("REPLICATE_ITEM_LIST_UPDATE")
+    W.advance(5)
+    check(ns.price(100) == 500 and P.worth(100).why:match("binds when picked up"), "bind on pickup: vendor only")
+    check(ns.price(103) == 0, "quest items are worth nothing")
+    check(ns.price(102) == 95, "plenty for sale: full price less the cut: " .. ns.price(102))
+    check(ns.price(101) == math.floor(100000 * 0.95 * 0.7 + 0.5) or near(ns.price(101), 100000 * 0.95 * 0.7, 1), "one listed: 70% of it: " .. ns.price(101))
+    check(P.sellable(20) == 1 and P.sellable(1) == 0.7 and P.sellable(nil) == 0.9, "sell-through scale")
+    check(ns.worthNote(101):match("only 1 for sale"), "tooltip explains: " .. ns.worthNote(101))
 end)
 
 test("ranking spots by level, gear and safety", function()
@@ -687,7 +708,7 @@ test("farm spots list their main drops with auction house prices", function()
     W.fire("REPLICATE_ITEM_LIST_UPDATE")
     W.advance(5)
     text = ns._ui.dropsText(row())
-    check(text:match("Silk Cloth") and text:match("|cffffffff9s|r"), "auction price in white: " .. text)
+    check(text:match("Silk Cloth") and text:match("|cffffffff8s|r"), "auction price (less the cut) in white: " .. text)
     check(ns._ui.dropsText({ main = {} }):match("coin only"), "coin-only spots say so")
 end)
 

@@ -40,18 +40,63 @@ function P.book()
     return b
 end
 
+-- itemInfo is an item's name, quality, vendor price, whether it binds when picked up, and
+-- whether it's a quest item. Items the game hasn't loaded yet come from FarmForever's own
+-- item list (Data.lua) meanwhile.
 local function itemInfo(id)
     local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
-    local name, _, quality, _, _, _, _, _, _, _, sellPrice = ns.call(get, id)
+    local name, _, quality, _, _, _, _, _, _, _, sellPrice, classID, _, bindType = ns.call(get, id)
     if not name then
-        -- Not in the game's cache yet: ask for it, and count it as worthless until it arrives.
         if not waiting[id] and C_Item and C_Item.RequestLoadItemDataByID then
             waiting[id] = true
             ns.call(C_Item.RequestLoadItemDataByID, id)
         end
+        local known = ns.data and ns.data.items and ns.data.items[id]
+        if known then return known[1], known[2], known[3] or 0, known[4] == 1, false end
         return nil
     end
-    return name, quality, sellPrice or 0
+    return name, quality, sellPrice or 0, bindType == 1, classID == 12
+end
+P.itemInfo = itemInfo
+
+P.AH_CUT = 0.05 -- the auction house keeps 5% of every sale
+
+-- sellable says how much of an item's auction price you can count on: all of it when plenty
+-- are for sale (it clearly sells), down to 70% when only one is listed, since rare things sell
+-- slowly and the listed price is often wishful.
+function P.sellable(n)
+    if not n then return 0.9 end
+    if n >= 20 then return 1 end
+    return 0.7 + 0.3 * (math.max(1, n) - 1) / 19
+end
+
+-- worth breaks an item's value down: what a vendor pays, the auction price, what you'd keep of
+-- it after the cut and allowing for slow sales, and why an auction price doesn't count.
+function P.worth(id)
+    local name, quality, vendor, bop, quest = itemInfo(id)
+    if not name then return nil end
+    local w = { vendor = vendor, value = vendor }
+    if quest then
+        w.value, w.why = 0, "quest item"
+        return w
+    end
+    if bop then
+        w.why = "binds when picked up: vendor only"
+        return w
+    end
+    if ns.db.settings.vendorOnly or not quality or quality == 0 then return w end
+    local ah, _, from = P.auctionPrice(id)
+    if not ah then return w end
+    local own = P.book().own[id]
+    w.ah, w.from, w.supply = ah, from, own and own.n
+    w.keep = P.sellable(w.supply)
+    w.net = ah * (1 - P.AH_CUT) * w.keep
+    if w.net > vendor then
+        w.value, w.onAH = w.net, true
+    else
+        w.why = "a vendor pays more"
+    end
+    return w
 end
 
 -- sharedPrice is the middle of the prices other players reported for an item, and when the
@@ -90,19 +135,14 @@ function P.auctionPrice(id, now)
     return best, bestT, from
 end
 
--- price is an item's worth in copper.
+-- price is an item's worth to you in copper: what you'd actually keep from selling it.
 function ns.price(id)
     if time() - cachedAt > 300 then cache, cachedAt = {}, time() end
     if cache[id] then return cache[id] end
-    local name, quality, vendor = itemInfo(id)
-    if not name then return 0 end
-    local value = vendor
-    if quality and quality > 0 and not ns.db.settings.vendorOnly then
-        local ah = P.auctionPrice(id)
-        if ah and ah > value then value = ah end
-    end
-    cache[id] = value
-    return value
+    local w = P.worth(id)
+    if not w then return 0 end
+    cache[id] = w.value
+    return w.value
 end
 
 function P.forget() cache = {} end
@@ -201,10 +241,11 @@ function P.watched()
 end
 
 -- record keeps a price from your own reading of the auction house.
-function P.record(id, p, t)
+function P.record(id, p, t, n)
     if not id or not p or p <= 0 then return end
     local book = P.book()
-    book.own[id] = { p = math.floor(p + 0.5), t = t or time() }
+    local old = book.own[id]
+    book.own[id] = { p = math.floor(p + 0.5), t = t or time(), n = n or (old and old.n) }
     cache[id] = nil
 end
 
@@ -237,12 +278,10 @@ local function readScan()
             local watched = P.watched()
             for id, l in pairs(listings) do
                 local p = P.marketPrice(l)
-                P.record(id, p, now)
-                if watched[id] and p then
-                    local supply = 0
-                    for _, e in ipairs(l) do supply = supply + e[2] end
-                    P.history(id, math.floor(p + 0.5), supply, now)
-                end
+                local supply = 0
+                for _, e in ipairs(l) do supply = supply + e[2] end
+                P.record(id, p, now, supply)
+                if watched[id] and p then P.history(id, math.floor(p + 0.5), supply, now) end
                 n = n + 1
             end
             local book = P.book()
