@@ -84,8 +84,10 @@ function ns.overlayLines()
     for _, row in ipairs(ranked()) do
         if row.status ~= "no" and row.key ~= (here and here.key) then
             if row.expected > mine * 1.2 and row.expected > 0 then
-                lines[#lines + 1] = ("Better: %s (%d, %d) %s%s/h|r"):format(ns.mapName(row.map),
-                    (row.cx + 0.5) * 100 / ns.GRID, (row.cy + 0.5) * 100 / ns.GRID, GOOD, C.money(row.expected))
+                local x, y = (row.cx + 0.5) / ns.GRID, (row.cy + 0.5) / ns.GRID
+                if row.guide then x, y = row.guide.x, row.guide.y end
+                lines[#lines + 1] = ("Better: %s (%d, %d) %s%s/h|r"):format(ns.mapName(row.map), x * 100 + 0.5, y * 100 + 0.5,
+                    GOOD, C.money(row.expected))
             end
             break
         end

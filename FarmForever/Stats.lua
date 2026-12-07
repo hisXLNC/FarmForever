@@ -41,6 +41,21 @@ function ns.readStats()
     s.hp = ns.call(UnitHealthMax, "player")
     local _, armor = ns.call(UnitArmor, "player")
     s.armor = armor
+    -- Professions, by name with their skill: some farms need Skinning.
+    if GetProfessions then
+        local list = { ns.call(GetProfessions) }
+        local profs
+        for i = 1, 5 do
+            if list[i] then
+                local name, _, skill = ns.call(GetProfessionInfo, list[i])
+                if name then
+                    profs = profs or {}
+                    profs[name] = skill or 0
+                end
+            end
+        end
+        if profs then s.profs = profs end
+    end
 
     -- Keep what was read before for anything this client wouldn't say.
     for k, v in pairs(ns.char.stats or {}) do

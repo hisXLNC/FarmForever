@@ -27,6 +27,8 @@ end
 --   own = { [itemID] = { p, t } }            your own scans
 --   shared = { [itemID] = { [player] = { p, t } } }   other players' scans (5 newest kept)
 --   scanned, items                           when you last scanned, and how many items it priced
+--   hist = { [itemID] = { {d, p, n}, ... } }  a price and how many were for sale, per day, for the
+--                                            last 14 days, for things mobs drop
 function P.book()
     local key = P.realm()
     ns.db.prices = ns.db.prices or {}
@@ -152,6 +154,52 @@ function P.marketPrice(listings)
     end
 end
 
+-- history keeps one price and supply (how many were for sale) per day for an item.
+function P.history(id, p, n, t)
+    local book = P.book()
+    book.hist = book.hist or {}
+    local list = book.hist[id] or {}
+    book.hist[id] = list
+    local d = math.floor((t or time()) / DAY)
+    if list[#list] and list[#list].d == d then
+        list[#list].p, list[#list].n = p, n
+    else
+        list[#list + 1] = { d = d, p = p, n = n }
+    end
+    while #list > 14 or (list[1] and list[1].d < d - 14) do table.remove(list, 1) end
+end
+
+-- trend compares an item's latest price and supply with the week before: the change in each,
+-- as a fraction (-0.2 is 20% down), or nil when there's no earlier day to compare with.
+-- A falling price with a growing supply is the sign of a farm too many people are on.
+function P.trend(id)
+    local list = P.book().hist and P.book().hist[id]
+    if not list or #list < 2 then return end
+    local last = list[#list]
+    local ps, ns_ = {}, {}
+    for i = 1, #list - 1 do
+        if list[i].d >= last.d - 8 then
+            ps[#ps + 1] = list[i].p
+            if list[i].n then ns_[#ns_ + 1] = list[i].n end
+        end
+    end
+    local bp, bn = ns.calc.median(ps), ns.calc.median(ns_)
+    if not bp or bp <= 0 then return end
+    return last.p / bp - 1, (bn and bn > 0 and last.n) and (last.n / bn - 1) or nil
+end
+
+-- watched is every item worth keeping a history of: what mobs drop, and the guide's drops.
+function P.watched()
+    local set = {}
+    if ns.share and ns.share.dropIDs then
+        for _, id in ipairs(ns.share.dropIDs(400)) do set[id] = true end
+    end
+    for _, g in ipairs(ns.GUIDE or {}) do
+        for id in pairs(g.drops or {}) do set[id] = true end
+    end
+    return set
+end
+
 -- record keeps a price from your own reading of the auction house.
 function P.record(id, p, t)
     if not id or not p or p <= 0 then return end
@@ -186,8 +234,15 @@ local function readScan()
         if i >= total then
             ticker:Cancel()
             local now, n = time(), 0
+            local watched = P.watched()
             for id, l in pairs(listings) do
-                P.record(id, P.marketPrice(l), now)
+                local p = P.marketPrice(l)
+                P.record(id, p, now)
+                if watched[id] and p then
+                    local supply = 0
+                    for _, e in ipairs(l) do supply = supply + e[2] end
+                    P.history(id, math.floor(p + 0.5), supply, now)
+                end
                 n = n + 1
             end
             local book = P.book()

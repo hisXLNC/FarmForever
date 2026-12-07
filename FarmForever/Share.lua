@@ -128,11 +128,15 @@ function S.decode(sender, text, now)
         local c = crowdOf(sender, now)
         c.class = class ~= "" and class or c.class
         local key = ns.recKey(r.npc, r.plvl, r.map, r.cx, r.cy)
-        if not c.recs[key] then
+        local prev = c.recs[key]
+        if not prev then
             c.n = (c.n or 0) + 1
             if c.n > 300 then return false end
         end
         r.t = now or time()
+        -- When they were last seen farming there: their kills went up since we last heard.
+        if prev and r.kills > prev.kills then r.active = r.t else r.active = prev and prev.active end
+        if prev and r.items and next(r.items) == nil then r.items = prev.items end
         c.recs[key] = r
         heardMob(r.npc, r.map, r.cx, r.cy, mmin, mmax, cls, hp, name, now)
         return true

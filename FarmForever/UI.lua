@@ -4,18 +4,18 @@ local _, ns = ...
 local C = ns.calc
 
 local ROWS, ROW_H = 13, 22
-local W, H = 840, 470
+local W, H = 860, 470
 local frame, rows, header, scroll, tabs, unsafeBox, emptyText = nil, {}, {}, 0, {}, nil, nil
 local data = {}
 
 local SPOT_COLS = {
     { key = "place", title = "Place", w = 190 },
-    { key = "mobs", title = "Mobs", w = 170 },
+    { key = "mobs", title = "Mobs", w = 150 },
     { key = "expected", title = "Estimate", w = 90, sort = true, tip = "What you can expect to make an hour here. It starts from what you should make, and moves towards what you and players like you actually made, the more time you spend farming here." },
     { key = "theory", title = "Should make", w = 90, sort = true, tip = "What you should make an hour, from how fast your level, gear and spec should kill these mobs, and what they drop at today's prices." },
     { key = "you", title = "You made", w = 80, sort = true, tip = "What you actually made an hour here, at about your current level." },
     { key = "players", title = "Players like you", w = 110, sort = true, tip = "What players of about your level and gear made an hour here (the middle of them)." },
-    { key = "status", title = "", w = 70 },
+    { key = "status", title = "", w = 110 },
 }
 local DUNGEON_COLS = {
     { key = "name", title = "Dungeon", w = 230 },
@@ -29,12 +29,35 @@ local DUNGEON_COLS = {
 local COLOR = { ok = "|cff55dd55", risky = "|cffffaa33", no = "|cffff5555" }
 local function gph(v) return v and (C.money(v) .. "/h") or "|cff777777-|r" end
 
-local function place(row)
+-- where gives a spot's map coordinates: the guide's exact ones, else the middle of the spot.
+local function where(row)
+    if row.guide then return row.guide.x, row.guide.y end
     local g = ns.GRID
-    return ("%s |cffaaaaaa(%d, %d)|r"):format(ns.mapName(row.map), (row.cx + 0.5) * 100 / g, (row.cy + 0.5) * 100 / g)
+    return (row.cx + 0.5) / g, (row.cy + 0.5) / g
+end
+
+local function place(row)
+    local x, y = where(row)
+    local name = ns.mapName(row.map)
+    if row.guide and row.guide.area then name = name .. ": " .. row.guide.area end
+    return ("%s |cffaaaaaa(%d, %d)|r"):format(name, x * 100 + 0.5, y * 100 + 0.5)
+end
+
+local GUIDE = "|cff66bbff"
+
+-- farmText names what a guide spot is farmed for.
+local function farmText(g)
+    local names = {}
+    for _, item in ipairs(g.farm or {}) do names[#names + 1] = item end
+    return table.concat(names, ", ")
 end
 
 local function mobsText(row)
+    if row.guideOnly then
+        local g = row.guide
+        local lv = g.min == g.max and tostring(g.max) or (g.min .. "-" .. g.max)
+        return GUIDE .. "Guide:|r " .. g.mobs .. " |cffaaaaaa" .. lv .. "|r" .. (g.farm and (" for " .. farmText(g)) or "")
+    end
     local names = {}
     for i = 1, math.min(2, #row.mobs) do
         local m = row.mobs[i]
@@ -70,6 +93,38 @@ local function spotTooltip(owner, row)
     if row.status ~= "ok" then
         GameTooltip:AddLine((row.status == "no" and "You can't farm here: " or "Careful: ") .. (row.why or ""), 1, 0.4, 0.3, true)
     end
+    local g = row.guide
+    if g then
+        if g.farm then GameTooltip:AddLine("Farm it for: " .. farmText(g), 0.4, 0.73, 1, true) end
+        if g.note then GameTooltip:AddLine(g.note, 0.8, 0.8, 0.8, true) end
+        if g.says then GameTooltip:AddLine("Guides say: " .. g.says, 0.8, 0.8, 0.8, true) end
+        if g.approx then GameTooltip:AddLine("The place on the map is rough: somewhere around there.", 0.6, 0.6, 0.6, true) end
+        if g.needs then GameTooltip:AddLine("Needs " .. g.needs .. ".", 1, 0.82, 0) end
+        if row.guideOnly then
+            GameTooltip:AddLine("A popular spot from farming guides. Nobody using FarmForever has been there yet, so this is worked out from the guide's mobs and drops at your prices.", 0.6, 0.6, 0.6, true)
+        end
+    end
+    -- What the spot's money comes from, at your prices, and how those prices are moving.
+    if row.main and #row.main > 0 then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Main drops at your prices:", 1, 0.82, 0)
+        for _, d in ipairs(row.main) do
+            local move = ""
+            if d.dp then move = (" %s%+d%%|r"):format(d.dp < -0.05 and "|cffff5555" or d.dp > 0.05 and "|cff55dd55" or "|cffaaaaaa", d.dp * 100) end
+            if d.dn and d.dn >= 0.25 then move = move .. (" |cffffaa33%d%% more for sale|r"):format(d.dn * 100) end
+            GameTooltip:AddDoubleLine("  " .. ns.itemName(d.id), C.money(ns.price(d.id)) .. move, 1, 1, 1, 0.8, 0.8, 0.8)
+        end
+        GameTooltip:AddLine("Price changes are against the week before, from your auction house scans.", 0.6, 0.6, 0.6, true)
+    end
+    if row.over then
+        GameTooltip:AddLine(("Over-farmed: %s is %s on the auction house this week, so it's worth less here than it was."):format(
+            ns.itemName(row.over.id), (row.over.dp and row.over.dp <= -0.15) and ("down " .. math.floor(-row.over.dp * 100 + 0.5) .. "%")
+            or ("up " .. math.floor(row.over.dn * 100 + 0.5) .. "% in supply")), 1, 0.67, 0.2, true)
+    end
+    if row.busy and row.busy > 0 then
+        GameTooltip:AddLine(("Busy: %d other player%s farmed here in the last %d hours, so expect fewer mobs (the estimate allows for it)."):format(
+            row.busy, row.busy == 1 and "" or "s", ns.rank.BUSY_HOURS), 1, 0.67, 0.2, true)
+    end
     for i = 1, math.min(4, #row.mobs) do
         local m = row.mobs[i]
         local info = m.info
@@ -84,14 +139,20 @@ local function spotTooltip(owner, row)
             GameTooltip:AddLine(("Costs about %d%% of your health a kill."):format(math.min(m.th.share, 9.99) * 100), 1, 0.7, 0.4)
         end
         local drops, kills = topDrops(m.npc, 3)
+        if row.guideOnly then
+            drops = {}
+            for id, per in pairs(g.drops or {}) do drops[#drops + 1] = { id = id, per = per, value = per * ns.price(id) } end
+            table.sort(drops, function(a, b) return a.value > b.value end)
+        end
         GameTooltip:AddLine(("Worth %s a kill%s."):format(C.money(m.perKill),
-            kills > 0 and (" (from " .. kills .. " kills seen)") or " (a guess: nobody has looted one yet)"), 0.8, 0.8, 0.8)
+            row.guideOnly and " (a guess from what the guide says they drop)"
+            or kills > 0 and (" (from " .. kills .. " kills seen)") or " (a guess: nobody has looted one yet)"), 0.8, 0.8, 0.8)
         for _, d in ipairs(drops) do
             GameTooltip:AddDoubleLine("  " .. ns.itemName(d.id), ("%.0f%% of kills, %s each"):format(math.min(d.per, 1) * 100, C.money(ns.price(d.id))), 1, 1, 1, 0.8, 0.8, 0.8)
         end
     end
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine("Click to put a pin on your map.", 0.5, 0.8, 1)
+    GameTooltip:AddLine("Click to route there (a pin on your map, and TomTom's arrow if you have it).", 0.5, 0.8, 1, true)
     GameTooltip:Show()
 end
 
@@ -121,7 +182,8 @@ local function setRow(r, row)
     else
         texts = { place(row), mobsText(row), "|cffffd100" .. gph(row.expected) .. "|r", gph(row.theory), gph(row.you),
             row.players and (gph(row.players) .. " |cffaaaaaa(" .. row.playersN .. ")|r") or gph(nil),
-            COLOR[row.status] .. (row.status == "ok" and "good" or row.status == "risky" and "risky" or "can't") .. "|r" }
+            COLOR[row.status] .. (row.status == "ok" and "good" or row.status == "risky" and "risky" or "can't") .. "|r"
+                .. (row.over and " |cffffaa33over-farmed|r" or (row.busy or 0) > 0 and " |cffffaa33busy|r" or "") }
     end
     for i, c in ipairs(r.cells) do c:SetText(texts[i] or "") end
     r:Show()
@@ -214,13 +276,42 @@ end
 
 -- Building the window ---------------------------------------------------------------------------
 
+-- pin routes you to a spot: a pin on your map that the game tracks, and a TomTom waypoint with
+-- its arrow when TomTom is installed (other routing addons that read TomTom waypoints follow it).
+local tomtomWaypoint
 local function pin(row)
-    if not (C_Map and C_Map.SetUserWaypoint and UiMapPoint) then return end
-    local g = ns.GRID
-    local point = UiMapPoint.CreateFromCoordinates(row.map, (row.cx + 0.5) / g, (row.cy + 0.5) / g)
-    ns.call(C_Map.SetUserWaypoint, point)
-    if C_SuperTrack then ns.call(C_SuperTrack.SetSuperTrackedUserWaypoint, true) end
-    ns.print("pinned " .. place(row) .. " on your map.")
+    local x, y = where(row)
+    local routed
+    if TomTom and TomTom.AddWaypoint then
+        if tomtomWaypoint and TomTom.RemoveWaypoint then pcall(TomTom.RemoveWaypoint, TomTom, tomtomWaypoint) end
+        local title = "FarmForever: " .. (row.guide and row.guide.area or (row.mobs[1] and row.mobs[1].name) or "farm spot")
+        local ok, uid = pcall(TomTom.AddWaypoint, TomTom, row.map, x, y,
+            { title = title, persistent = false, minimap = true, world = true, crazy = true, from = "FarmForever" })
+        if ok and uid then tomtomWaypoint, routed = uid, "TomTom" end
+    end
+    if C_Map and C_Map.SetUserWaypoint and UiMapPoint then
+        local point = ns.call(UiMapPoint.CreateFromCoordinates, row.map, x, y)
+        if point then
+            ns.call(C_Map.SetUserWaypoint, point)
+            if C_SuperTrack then ns.call(C_SuperTrack.SetSuperTrackedUserWaypoint, true) end
+            routed = routed and (routed .. " and your map") or "your map"
+        end
+    end
+    if routed then ns.print("route to " .. place(row) .. " set on " .. routed .. ".") end
+    return routed
+end
+ns.routeTo = pin
+
+-- goBest routes you to the best place you can farm now.
+function ns.goBest()
+    local rows = ns.rank.spots(ns.db, ns.char, ns.readStats(), ns.price, { overhead = ns.db.settings.overhead })
+    if not rows[1] then
+        ns.print("no farm spots for your level yet. Ride around and they'll turn up.")
+        return
+    end
+    ns.print(("best for you: %s, about %s an hour."):format(place(rows[1]), C.money(rows[1].expected)))
+    pin(rows[1])
+    return rows[1]
 end
 
 local function build()
@@ -381,8 +472,10 @@ SlashCmdList.FARMFOREVER = function(msg)
     elseif cmd == "new" then
         ns.resetSession()
         ns.print("new session started.")
+    elseif cmd == "go" or cmd == "best" then
+        ns.goBest()
     elseif cmd == "help" then
-        ns.print("/ff opens the window. /ff settings: all the options. /ff overlay: show or hide the overlay. /ff new: start a new session. /ff share on|off: share data with other players. /ff vendor: switch between auction house and vendor prices. /ff overhead <seconds>: time per kill spent looting and walking (now " .. ns.db.settings.overhead .. ").")
+        ns.print("/ff opens the window. /ff go: route to your best farm spot (with TomTom's arrow when installed). /ff settings: all the options. /ff overlay: show or hide the overlay. /ff new: start a new session. /ff share on|off: share data with other players. /ff vendor: switch between auction house and vendor prices. /ff overhead <seconds>: time per kill spent looting and walking (now " .. ns.db.settings.overhead .. ").")
     else
         FarmForever_Toggle()
     end
@@ -406,8 +499,8 @@ function ns.suggest()
     end
     if best.expected > now * 1.25 then
         lastSuggested = time()
-        ns.print(("at level %d you could make about %s an hour at %s (%d, %d). /ff for more."):format(s.level or 0,
-            C.money(best.expected), ns.mapName(best.map), (best.cx + 0.5) * 100 / ns.GRID, (best.cy + 0.5) * 100 / ns.GRID))
+        ns.print(("at level %d you could make about %s an hour at %s. /ff for more."):format(s.level or 0,
+            C.money(best.expected), place(best)))
     end
 end
 

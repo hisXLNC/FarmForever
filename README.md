@@ -13,7 +13,12 @@ For every farm spot it shows an estimate, and the three numbers it's made from:
 | **You made** | What you actually made an hour there, at about your current level. |
 | **Players like you** | What other FarmForever players of about your level and gear made there (the middle figure of them). |
 
-You don't have to kill or loot anything to get an estimate. Spots are found from the mobs you see: their nameplates as you pass by, and mobs you hover over or target. Other players' sightings are shared too, so spots you've never been to are listed as well.
+You don't have to kill or loot anything to get an estimate. Spots come from three places:
+- **Mobs you see:** their nameplates as you pass by, and mobs you hover over or target.
+- **Other players:** their sightings and farming are shared, so spots you've never been to are listed too.
+- **Popular farms from guides:** about 35 well-known open-world farms (elementals, cloth camps, skinning routes) for levels 5 to 60, marked *Guide* in blue. Guides say these come from the original game and aren't all confirmed in WoW: Forever, so real numbers replace them as soon as anyone sees or farms the mobs there.
+
+The list is always ranked at your auction house prices. When a spot's main drop gets cheaper, the spot drops down the list. It's marked **over-farmed** when that drop's price has fallen 15% or more in a week, or half as much again is for sale. A spot is marked **busy** when other FarmForever players have farmed there in the last 3 hours, and its estimate is lowered, since there are fewer mobs to go round.
 
 Spots are hidden if you can't farm them:
 - the mobs are 3 or more levels above you
@@ -36,7 +41,8 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
 
 - `/ff` opens the window, which has **Farm spots** and **Dungeons** tabs.
   - Hover a spot to see each mob's kill time and value per kill, and its best drops.
-  - Click a spot to put a pin on your map.
+  - Click a spot to route there: a pin on your map and, if you have [TomTom](https://www.curseforge.com/wow/addons/tomtom), its arrow.
+  - Hover a spot to see what to farm there, its main drops at your prices and how those prices moved this week.
   - Click a column heading to sort by it.
 - **The overlay** is a small panel you can drag anywhere. It shows:
   - this session's gold per hour
@@ -48,6 +54,7 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
 - **Settings:** Esc > Options > AddOns > FarmForever, or `/ff settings`. They cover the overlay's size and background, auction house reading, vendor-only prices, the time you spend per kill looting and walking, sharing, and forgetting data.
 - **More commands:**
   - `/ff overlay` shows or hides the overlay.
+  - `/ff go` routes you to the best spot for you right now.
   - `/ff new` starts a new session.
   - `/ff help` lists the commands.
 
@@ -64,6 +71,10 @@ It compares that with the mob's health (from targeting it), its level and whethe
 **Finding spots.** Whenever a mob's nameplate shows up, or you hover over or target a mob, out of combat, FarmForever notes the mob's level, health and kind, and the spot you're at. Each map is split into a 10 by 10 grid of spots. Enemy nameplates need to be switched on (press V) for this to work as you ride around.
 
 Until someone loots a mob, its value per kill is a guess from its level. The tooltip says when that's the case.
+
+**Guide spots** are worked out the same way as the others: how fast you should kill their mobs, and what they drop at your prices. The drop rates are rough typical ones until someone loots there. Skinning farms are ruled out if you don't have Skinning. A spot's place on the map is rough when the guides didn't give coordinates, and its tooltip says so.
+
+**Prices over time.** Each time FarmForever reads the auction house, it keeps that day's price and how many were for sale, for the last 14 days, for things mobs drop. That's how it tells a falling price or a glut from a normal day.
 
 **The estimate.** *Should make* counts as half an hour of farming. *Players like you* counts for the time they spent there, up to 4 hours. Your own time there counts double, since it's you. The estimate is the average of the three, weighted by those times. So it starts from your stats, and the more anyone farms a spot, the more it reflects what was really made there.
 
@@ -99,6 +110,8 @@ lua5.1 tests/run.lua
 `tests/wow.lua` is a small stand-in for the game. The tests play scenes through the addon:
 - finding spots from nameplates, without killing anything
 - the estimate moving towards real results
+- guide spots, Skinning farms, falling prices and busy spots
+- routing with TomTom and the map pin
 - farming and looting
 - fights with several mobs
 - deaths and dungeon runs

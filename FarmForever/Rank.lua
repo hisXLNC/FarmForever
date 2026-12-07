@@ -29,11 +29,61 @@ end
 
 local function worse(a, b) return C.ORDER[a] > C.ORDER[b] end
 
+-- guideValue is what a kill at a guide spot should be worth before anyone has looted there:
+-- the coin a mob of its level drops (beasts drop none) and its known drops at their rough
+-- drop rates, valued at your prices.
+local NO_COIN = { beast = true, elemental = true }
+function R.guideValue(g, mlvl, price)
+    local v = NO_COIN[g.kind] and 0 or C.coinGuess(math.max(mlvl, 1))
+    for id, per in pairs(g.drops or {}) do v = v + per * price(id) end
+    return v
+end
+
+R.BUSY_HOURS = 3
+-- busyFactor: other players farming the same spot leave fewer mobs for you. Each one recently
+-- there takes a share off what you should make: a fifth with one, half with four or more.
+function R.busyFactor(n) return 1 / (1 + 0.25 * math.min(n or 0, 4)) end
+
+-- mainDrops picks the items that make up most of a spot's value, with their price trends, and
+-- says when the auction house shows the spot is over-farmed: its main drop's price falling by
+-- 15% or more, or its supply up by half, in a week.
+function R.mainDrops(items, price, trend)
+    local list, total = {}, 0
+    for id, per in pairs(items) do
+        local v = per * price(id)
+        if v > 0 then
+            list[#list + 1] = { id = id, per = per, value = v }
+            total = total + v
+        end
+    end
+    table.sort(list, function(a, b) return a.value > b.value end)
+    for i = #list, 4, -1 do list[i] = nil end
+    local over
+    for _, d in ipairs(list) do
+        d.share = d.value / total
+        if trend then d.dp, d.dn = trend(d.id) end
+        if d.share >= 0.3 and ((d.dp and d.dp <= -0.15) or (d.dn and d.dn >= 0.5)) then over = over or d end
+    end
+    return list, over
+end
+
+-- guideSpots indexes the guide by spot, as the addon splits maps.
+function R.guideSpots(guide)
+    local at = {}
+    for _, g in ipairs(guide or {}) do
+        local g2 = ns.GRID
+        local key = ns.spotKey(g.map, math.min(g2 - 1, math.floor(g.x * g2)), math.min(g2 - 1, math.floor(g.y * g2)))
+        at[key] = g
+    end
+    return at
+end
+
 -- spots ranks farm spots for a character. me is its stats, price values an item in copper.
 function R.spots(db, char, me, price, opts)
     opts = opts or {}
     local level = me.level or 1
     local drops, spots = {}, {}
+    local guideAt = R.guideSpots(opts.guide or ns.GUIDE)
 
     local function spot(map, cx, cy)
         local key = ns.spotKey(map, cx, cy)
@@ -53,12 +103,19 @@ function R.spots(db, char, me, price, opts)
         return m
     end
 
+    local now = opts.now or time()
+    local trend = opts.trend or (ns.prices and ns.prices.trend)
     eachRecord(db, char, function(r, sender)
         local value = R.valueOf(r, price)
-        local d = drops[r.npc] or { kills = 0, value = 0 }
+        local d = drops[r.npc] or { kills = 0, value = 0, items = {} }
         drops[r.npc] = d
         d.kills, d.value = d.kills + r.kills, d.value + value
+        for id, q in pairs(r.items or {}) do d.items[id] = (d.items[id] or 0) + q end
         local s = spot(r.map, r.cx, r.cy)
+        if sender and r.active and r.active >= now - R.BUSY_HOURS * 3600 then
+            s.busy = s.busy or {}
+            s.busy[sender] = true
+        end
         local m = mobAt(s, r.npc)
         m.kills = m.kills + r.kills
         if not sender then
@@ -82,20 +139,29 @@ function R.spots(db, char, me, price, opts)
         end
     end
 
-    local rows = {}
+    local rows, listed = {}, {}
     for _, s in pairs(spots) do
-        local mobs, totalW = {}, 0
+        local mobs, totalW, items = {}, 0, {}
         for npc, m in pairs(s.mobs) do
             local info = db.mobs[npc]
             local mlvl = info and info.max
             if mlvl and (mlvl < 0 or (mlvl >= level - 12 and mlvl <= level + 5)) then
-                local d = drops[npc] or { kills = 0, value = 0 }
-                local valuePerKill = (d.value + C.coinGuess(math.max(mlvl, 1)) * C.PRIOR_KILLS) / (d.kills + C.PRIOR_KILLS)
+                local d = drops[npc] or { kills = 0, value = 0, items = {} }
+                -- Until there's loot, a kill is worth the coin a mob of its level drops, or what the
+                -- guide says this spot's mobs drop when they're the guide's mobs.
+                local g = guideAt[s.key]
+                local prior = C.coinGuess(math.max(mlvl, 1))
+                if g and mlvl >= g.min - 2 and mlvl <= g.max + 2 then prior = R.guideValue(g, mlvl, price) end
+                local valuePerKill = (d.value + prior * C.PRIOR_KILLS) / (d.kills + C.PRIOR_KILLS)
                 local th = C.theory(me, info, math.max(mlvl, 1), valuePerKill, opts.overhead)
                 local deathsPerKill = m.simKills >= 20 and m.deaths / m.simKills or nil
                 local status, why = C.safety(me, info, mlvl, th, deathsPerKill)
                 local w = math.max(m.kills, 1)
                 totalW = totalW + w
+                for id, q in pairs(d.items) do items[id] = (items[id] or 0) + w * q / math.max(d.kills, 1) end
+                if d.kills == 0 and g then
+                    for id, per in pairs(g.drops or {}) do items[id] = (items[id] or 0) + w * per end
+                end
                 mobs[#mobs + 1] = { npc = npc, info = info, name = info.name or ("mob " .. npc), th = th, perKill = valuePerKill,
                     w = w, status = status, why = why, yourTTK = m.ownKills > 0 and m.ownCombat / m.ownKills or nil,
                     drops = d.kills, ownKills = m.ownKills }
@@ -109,8 +175,13 @@ function R.spots(db, char, me, price, opts)
                 if mob.w / totalW >= 0.15 and worse(mob.status, status) then status, why = mob.status, mob.why end
             end
             table.sort(mobs, function(a, b) return a.w > b.w end)
+            local busy = 0
+            for _ in pairs(s.busy or {}) do busy = busy + 1 end
+            for id, q in pairs(items) do items[id] = q / totalW end
+            local main, over = R.mainDrops(items, price, trend)
             local row = { key = s.key, map = s.map, cx = s.cx, cy = s.cy, mobs = mobs, status = status, why = why,
-                theory = value / secs * 3600 }
+                theory = value / secs * 3600 * R.busyFactor(busy), busy = busy, main = main, over = over,
+                guide = guideAt[s.key] }
             if s.you.farm >= 120 then row.you, row.youTime = s.you.value / s.you.farm * 3600, s.you.farm end
             local list, playersTime = {}, 0
             for _, p in pairs(s.players) do
@@ -122,6 +193,28 @@ function R.spots(db, char, me, price, opts)
             row.playersN, row.playersTime = #list, playersTime
             row.players = C.median(list)
             row.expected = C.estimate(row.theory, row.players, playersTime, row.you, row.youTime)
+            if status ~= "no" or opts.showUnsafe then rows[#rows + 1] = row end
+            listed[s.key] = true
+        end
+    end
+    -- Popular spots from guides that nobody using the addon has seen yet: worked out the same way,
+    -- from the guide's mobs and drops.
+    for key, g in pairs(guideAt) do
+        if not listed[key] and g.max >= level - 12 and g.min <= level + 5 then
+            local mlvl = math.max(1, math.min(g.max, math.max(g.min, level)))
+            local info = { name = g.mobs, min = g.min, max = g.max, cls = g.cls or "normal", hp = {} }
+            local perKill = R.guideValue(g, mlvl, price)
+            local th = C.theory(me, info, mlvl, perKill, opts.overhead)
+            local status, why = C.safety(me, info, mlvl, th)
+            -- A skinning farm is no farm without Skinning (when the game said what you know).
+            if g.needs and me.profs and not me.profs[g.needs] and status ~= "no" then status, why = "no", "needs " .. g.needs end
+            local map, cx, cy = key:match("^(%d+):(%d+):(%d+)$")
+            local main, over = R.mainDrops(g.drops or {}, price, trend)
+            local row = { key = key, map = tonumber(map), cx = tonumber(cx), cy = tonumber(cy), status = status, why = why,
+                theory = th.gph, guide = g, guideOnly = true, playersN = 0, playersTime = 0, busy = 0, main = main, over = over,
+                mobs = { { npc = 0, info = info, name = g.mobs, th = th, perKill = perKill, w = 1, status = status, why = why,
+                    drops = 0, ownKills = 0 } } }
+            row.expected = C.estimate(row.theory)
             if status ~= "no" or opts.showUnsafe then rows[#rows + 1] = row end
         end
     end

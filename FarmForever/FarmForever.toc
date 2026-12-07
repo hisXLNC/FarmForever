@@ -5,7 +5,7 @@
 ## Author: hisXLNC
 ## X-Website: https://github.com/hisXLNC/FarmForever
 ## SavedVariables: FarmForeverDB
-## OptionalDeps: Auctionator, TradeSkillMaster
+## OptionalDeps: Auctionator, TradeSkillMaster, TomTom
 ## IconTexture: Interface\Icons\INV_Misc_Coin_01
 ## AddonCompartmentFunc: FarmForever_Toggle
 
@@ -15,6 +15,7 @@ Prices.lua
 Stats.lua
 Track.lua
 Share.lua
+Guide.lua
 Rank.lua
 Overlay.lua
 Settings.lua

@@ -359,7 +359,7 @@ test("spots are found and estimated without killing or looting", function()
     W.fire("NAME_PLATE_UNIT_ADDED", "nameplate3")
     local mob = ns.db.mobs[4281]
     check(mob and mob.name == "Ashwing" and mob.hp[30] == 1200, "learned the mob from its nameplate")
-    local rows = ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, {})
+    local rows = ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, { guide = {} })
     local row = rows[1]
     check(row and row.key == "1429:4:6", "its spot is listed: " .. tostring(row and row.key))
     check(row and row.theory > 0 and near(row.expected, row.theory), "estimated from your stats alone")
@@ -387,7 +387,7 @@ test("sharing: mobs seen are shared, so others get estimates too", function()
     check(ns.share.decode("Other-TestRealm", found), "sighting read")
     local m = ns.db.mobs[4281]
     check(m and m.heard and m.hp[31] == 1250 and m.at["1429:4:6"], "mob learned from someone else's sighting")
-    local rows = ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, {})
+    local rows = ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, { guide = {} })
     check(rows[1] and rows[1].key == "1429:4:6" and rows[1].expected > 0, "and it's estimated")
     -- What you saw yourself isn't overwritten, and heard mobs aren't passed on as seen.
     check(#ns.share.outgoing(false) == 0 or not ns.share.outgoing(false)[1]:match("^S|"), "heard sightings aren't shared on")
@@ -418,6 +418,118 @@ test("the estimate moves from theory towards what's really made", function()
     check(before and near(before.expected, before.theory), "before: theory")
     check(after and after.you and after.expected > before.expected, "after: higher, since you made more")
     check(after.expected > math.min(after.theory, after.you) and after.expected < math.max(after.theory, after.you), "between should-make and you-made")
+end)
+
+test("guide spots: places nobody has been, ranked for you", function()
+    local W, ns = fresh()
+    W.level, W.hp, W.armor, W.ilvl, W.mhMin, W.mhMax = 55, 4200, 3200, 55, 140, 220
+    local s = ns.readStats()
+    W.items[14047] = { name = "Runecloth", quality = 1, sell = 400 }
+    W.items[7080] = { name = "Essence of Water", quality = 1, sell = 500 }
+    W.items[7070] = { name = "Elemental Water", quality = 1, sell = 200 }
+    W.items[15417] = { name = "Devilsaur Leather", quality = 1, sell = 500 }
+    local rows = ns.rank.spots(ns.db, ns.char, s, ns.price, {})
+    local keys = {}
+    for _, r in ipairs(rows) do keys[r.guide and r.guide.area or r.key] = r end
+    check(#rows >= 5, "guide spots listed with no data at all: " .. #rows)
+    local tyr = keys["Tyr's Hand"]
+    check(tyr and tyr.guideOnly and tyr.expected > 0 and tyr.mobs[1].th.ttk > 0, "a guide spot is estimated for you")
+    check(not keys["Fargodeep Mine"], "spots far below your level are left out")
+    check(not keys["Devilsaur route"], "elites you can't solo are left out")
+    -- Prices move the ranking: Essence of Water gets dear, so the water elementals move up.
+    local before
+    for i, r in ipairs(rows) do if r.guide and r.guide.area == "Infectis Scar" then before = i end end
+    ns.prices.record(7080, 500000, time())
+    ns.prices.forget()
+    local after
+    for i, r in ipairs(ns.rank.spots(ns.db, ns.char, s, ns.price, {})) do if r.guide and r.guide.area == "Infectis Scar" then after = i end end
+    check(before and after and after < before, ("dearer drops, higher in the list: %s -> %s"):format(tostring(before), tostring(after)))
+    -- Skinning spots need Skinning, once the game has said what you know.
+    local guide = { { map = 1, x = 0.5, y = 0.5, area = "Skins", mobs = "Cats", min = 55, max = 55, kind = "beast",
+        needs = "Skinning", drops = { [15417] = 1 } } }
+    local one = ns.rank.spots(ns.db, ns.char, s, ns.price, { guide = guide, showUnsafe = true })
+    check(one[1] and one[1].status ~= "no", "allowed while professions are unknown")
+    s.profs = { Mining = 300 }
+    one = ns.rank.spots(ns.db, ns.char, s, ns.price, { guide = guide, showUnsafe = true })
+    check(one[1] and one[1].status == "no" and one[1].why == "needs Skinning", "ruled out without Skinning")
+    s.profs = { Skinning = 300 }
+    one = ns.rank.spots(ns.db, ns.char, s, ns.price, { guide = guide, showUnsafe = true })
+    check(one[1] and one[1].status ~= "no", "fine with Skinning")
+    check(one[1] and one[1].mobs[1].perKill == ns.price(15417), "beasts drop no coin, just their skins")
+    -- Seeing the guide's mobs there turns it into a real spot that keeps the guide's notes.
+    W.where = { map = 1423, x = 0.515, y = 0.505 }
+    W.unit.nameplate1 = { guid = "Creature-0-1-2-3-9001-0000DDD", level = 57, name = "Plagued Water", cls = "normal", hp = 3500 }
+    W.fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
+    local real
+    for _, r in ipairs(ns.rank.spots(ns.db, ns.char, s, ns.price, {})) do if r.key == "1423:5:5" then real = r end end
+    check(real and not real.guideOnly and real.guide and real.guide.area == "Infectis Scar", "seen spot keeps the guide's notes")
+    check(real and real.mobs[1].perKill > ns.calc.coinGuess(57), "and values its mobs by the guide's drops until looted")
+end)
+
+test("over-farmed: falling prices and more for sale mark a spot, and it drops", function()
+    local W, ns = fresh()
+    W.items[4306] = { name = "Silk Cloth", quality = 1, sell = 10 }
+    local P, day = ns.prices, 86400
+    for d = 7, 1, -1 do P.history(4306, 1000, 200, time() - d * day) end
+    P.history(4306, 700, 450, time())
+    local dp, dn = P.trend(4306)
+    check(near(dp, -0.3) and near(dn, 1.25), ("trend read: %s, %s"):format(tostring(dp), tostring(dn)))
+    local guide = { { map = 1, x = 0.15, y = 0.15, area = "Silk", mobs = "Trolls", min = 30, max = 30, kind = "humanoid", drops = { [4306] = 0.5 } },
+        { map = 1, x = 0.55, y = 0.55, area = "Other", mobs = "Gnolls", min = 30, max = 30, kind = "humanoid", drops = { [2592] = 0.5 } } }
+    W.items[2592] = { name = "Wool Cloth", quality = 1, sell = 300 }
+    P.record(4306, 1000, time() - day)
+    P.forget()
+    local rows = ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, { guide = guide })
+    check(rows[1].guide.area == "Silk" and rows[1].over and rows[1].over.id == 4306, "marked over-farmed")
+    -- Today's price is what counts, so as it falls the spot falls in the list.
+    P.record(4306, 1, time())
+    P.forget()
+    rows = ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, { guide = guide })
+    check(rows[1].guide.area == "Other", "it drops below a spot that's now better")
+    check(P.trend(999) == nil, "no trend without history")
+end)
+
+test("busy: other players farming a spot right now lower its estimate", function()
+    local W, ns = fresh()
+    local S = ns.share
+    local line = "M|4280|30|28|WARRIOR|1429|4|6|10|100|300|200|0|30|31|normal|1150|Mob"
+    target(W, MOB, 30)
+    local quiet = ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, { guide = {} })[1]
+    check(quiet and quiet.busy == 0, "nobody farming yet")
+    for i = 1, 3 do
+        S.decode("P" .. i .. "-R", line)
+        S.decode("P" .. i .. "-R", (line:gsub("|10|100|300|", "|20|200|600|")))  -- they killed more since
+    end
+    local busy = ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, { guide = {} })[1]
+    for _, c in pairs(ns.db.crowd) do for _, r in pairs(c.recs) do r.was, r.active = r.active, nil end end
+    local same = ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, { guide = {} })[1]
+    for _, c in pairs(ns.db.crowd) do for _, r in pairs(c.recs) do r.active = r.was end end
+    check(busy and busy.busy == 3 and near(busy.theory, same.theory * ns.rank.busyFactor(3), 1), ("3 players there: %s vs %s"):format(busy.theory, same.theory))
+    check(busy.expected < same.expected, "busy spots rank lower")
+    W.epoch = W.epoch + 4 * 3600
+    local later = ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, { guide = {} })[1]
+    check(later and later.busy == 0, "quiet again after a few hours")
+end)
+
+test("routing: TomTom's arrow and the map pin", function()
+    local W, ns = fresh()
+    local added, removed, pinned = {}, 0, nil
+    TomTom = { AddWaypoint = function(_, map, x, y, o) added[#added + 1] = { map, x, y, o } return #added end,
+        RemoveWaypoint = function() removed = removed + 1 end }
+    UiMapPoint = { CreateFromCoordinates = function(map, x, y) return { map, x, y } end }
+    C_Map.SetUserWaypoint = function(p) pinned = p end
+    local g = ns.GUIDE[1]
+    local row = { map = g.map, cx = 5, cy = 5, guide = g, mobs = {} }
+    check(ns.routeTo(row) == "TomTom and your map", "routed both ways")
+    check(added[1] and added[1][1] == g.map and added[1][2] == g.x and added[1][4].crazy, "TomTom waypoint at the guide's spot, with its arrow")
+    check(pinned and pinned[2] == g.x, "map pin at the same place")
+    ns.routeTo(row)
+    check(removed == 1, "the old waypoint is replaced, not piled up")
+    TomTom = nil
+    W.level = 40
+    local best = ns.goBest()
+    check(best and pinned and pinned[1] == best.map, "/ff go routes to the best spot: " .. tostring(best and best.key))
+    UiMapPoint, C_Map.SetUserWaypoint = nil, nil
 end)
 
 test("settings from an older version gain new options", function()
