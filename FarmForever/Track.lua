@@ -109,7 +109,8 @@ ns.on("PLAYER_DEAD", function()
 end)
 
 -- The farming session the overlay shows: from the first kill until 5 minutes pass without one.
---   { start, last, kills, combat, coin, items = {[itemID] = count} }
+--   { start, last, kills, combat, coin, items = {[itemID] = count},
+--     mobs = {[npcID] = { kills, last, items = {[itemID] = count} }} }
 function ns.session(now)
     local s = ns.char.session
     now = now or time()
@@ -143,7 +144,7 @@ function ns.resetSession()
     ns.char.session = nil
 end
 
-local function sessionKill()
+local function sessionKill(npc)
     local now = time()
     local s = ns.session(now)
     if not s then
@@ -151,6 +152,11 @@ local function sessionKill()
         ns.char.session = s
     end
     s.kills, s.last = s.kills + 1, now
+    -- Each mob's kills and loot, so the overlay can tell what you're killing now.
+    s.mobs = s.mobs or {}
+    local m = s.mobs[npc] or { kills = 0, items = {} }
+    s.mobs[npc] = m
+    m.kills, m.last = m.kills + 1, now
     local map, cx, cy = ns.whereAmI()
     if map then
         s.spots = s.spots or {}
@@ -183,7 +189,7 @@ local function countKill(guid, npc)
     looted[guid] = r
     r.kills = r.kills + 1
     ns.note("kill")
-    sessionKill()
+    sessionKill(npc)
 
     -- Kill time: the last fight, shared evenly between the corpses looted after it.
     local t = now()
@@ -245,7 +251,11 @@ ns.on("LOOT_SLOT_CLEARED", function(slot)
                 local q = math.max(1, src.qty)
                 into.items = into.items or {}
                 into.items[entry.id] = (into.items[entry.id] or 0) + q
-                if session then session.items[entry.id] = (session.items[entry.id] or 0) + q end
+                if session then
+                    session.items[entry.id] = (session.items[entry.id] or 0) + q
+                    local m = session.mobs and session.mobs[src.npc]
+                    if m then m.items[entry.id] = (m.items[entry.id] or 0) + q end
+                end
             end
         end
     end

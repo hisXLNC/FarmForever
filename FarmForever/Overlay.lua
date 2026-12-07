@@ -30,9 +30,39 @@ local function ranked()
     return rankCache
 end
 
--- dropLines lists what drops where you're farming, best first, with each item's price: what
--- you've looted this session (how many) and what the spot is known to drop (the chance a kill).
--- Grey vendor trash goes on one line of its own.
+-- What you're farming now: the mobs of this session you've killed in the last few minutes, so
+-- the mobs you moved on from drop out of the list.
+local RECENT = 180
+function ns.recentMobs(s)
+    local list, total = {}, 0
+    for npc, m in pairs(s and s.mobs or {}) do
+        if m.last and m.kills > 0 and m.last >= (s.last or 0) - RECENT then
+            list[npc] = m
+            total = total + m.kills
+        end
+    end
+    return list, total
+end
+
+-- mobChances is each item's chance a kill of a mob drops it: as the spot you're in has it
+-- (its loot table and everyone's loot), else from the game database.
+local function mobChances(npc, here)
+    for _, m in ipairs(here and here.mobs or {}) do
+        if m.npc == npc and m.items then return m.items end
+    end
+    local dm = ns.rank.dataMob(npc)
+    if dm then
+        local _, items = ns.rank.dataValue(dm, ns.price, ns.stats())
+        return items
+    end
+    return {}
+end
+
+-- overlayDrops lists what drops where you're farming, best first, with each item's price: what
+-- you've looted (how many) and the chance a kill drops it. The chance is the mob's (its loot
+-- table and everyone's loot), or for an item it isn't known to drop, how often it dropped for
+-- you. It goes by the mobs you're killing now, or before your first kill, by the spot you're
+-- in. Grey vendor trash goes on one line of its own.
 local MAX_DROPS = 5
 function ns.overlayDrops(s, here)
     local byId = {}
@@ -41,8 +71,37 @@ function ns.overlayDrops(s, here)
         if not e then e = { id = id } byId[id] = e end
         return e
     end
-    for id, q in pairs(s and s.items or {}) do entry(id).got = q end
-    for _, d in ipairs(here and here.main or {}) do entry(d.id).per = d.per end
+    local recent, total = ns.recentMobs(s)
+    if total > 0 then
+        local mix = {}
+        for npc, m in pairs(recent) do
+            local w = m.kills / total
+            local chances = mobChances(npc, here)
+            for id, per in pairs(chances) do mix[id] = (mix[id] or 0) + w * per end
+            for id, q in pairs(m.items) do
+                local e = entry(id)
+                e.got = (e.got or 0) + q
+                if not chances[id] or chances[id] <= 0 then mix[id] = (mix[id] or 0) + w * q / m.kills end
+            end
+        end
+        -- Of what you haven't looted yet, only the drops worth the most.
+        for _, d in ipairs(ns.rank.mainDrops(mix, ns.price)) do entry(d.id) end
+        for id, e in pairs(byId) do
+            if (mix[id] or 0) > 0 then e.per = mix[id] end
+        end
+        s = { kills = total }
+    else
+        for id, q in pairs(s and s.items or {}) do entry(id).got = q end
+        for _, d in ipairs(here and here.main or {}) do entry(d.id).per = d.per end
+        for id, e in pairs(byId) do
+            local per = here and here.items and here.items[id]
+            if per and per > 0 then
+                e.per = per
+            elseif e.got and s and s.kills and s.kills > 0 then
+                e.per = e.got / s.kills
+            end
+        end
+    end
     local list, junk = {}, 0
     for id, e in pairs(byId) do
         local name, quality = ns.prices.itemInfo(id)
@@ -135,9 +194,11 @@ function ns.overlayLines()
         if #list > 0 or junk > 0 then
             lines[#lines + 1] = "|cffffd100Drops here|r " .. DIM .. "(price each)|r"
             for _, e in ipairs(list) do
-                local count = e.got and ("|cffffffff x" .. e.got .. "|r")
-                    or e.per and (DIM .. " " .. (e.per >= 1 and ("%.1f a kill"):format(e.per) or (math.max(1, math.floor(e.per * 100 + 0.5)) .. "%")) .. "|r")
-                    or ""
+                -- How many you've looted, then the chance a kill (more than one a kill: how many).
+                local count = e.got and ("|cffffffff x" .. e.got .. "|r") or ""
+                if e.per then
+                    count = count .. DIM .. " " .. (e.per >= 1 and ("%.1f a kill"):format(e.per) or ns.chanceText(e.per)) .. "|r"
+                end
                 local w = ns.prices.worth(e.id)
                 local price = (w and w.onAH and "|cffffffff" or DIM) .. C.money(e.price) .. "|r"
                 if ns.prices.trend then

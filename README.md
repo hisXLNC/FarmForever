@@ -8,7 +8,7 @@ For every farm spot it shows an estimate, and the three numbers it's made from:
 
 | | What it means |
 |---|---|
-| **Main drops** | The items that make most of the money there, each with its auction house price now (grey when only a vendor price is known). Hover the spot for how often each drops, where its price comes from, and how the price moved this week. |
+| **Main drops** | The items that make most of the money there, each with its auction house price now (grey when only a vendor price is known, or a vendor pays more). Hover the spot for how often each drops, where its price comes from, and how the price moved this week. |
 | **Expected** | The best guess of what you'll make an hour, and what the list is ranked by. Until someone has farmed a spot, it's the same as *By your stats* (marked *stats*). After that it moves towards what you and players like you actually made, the more time is spent farming there. |
 | **By your stats** | Worked out from your character alone: how fast your level, gear and spec should kill the mobs there, resting, looting and walking time, and what they drop at current auction house prices. |
 | **You made** | What you actually made an hour there, at about your current level. |
@@ -60,7 +60,7 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
   - your kill speed compared with what it should be
   - the estimate for the spot you're at, and how you're doing against it
   - a better spot nearby, if there is one
-  - the mats that drop where you're farming: how many you've looted (or the chance a kill, for those you haven't), what each sells for, and how its price moved this week. Grey vendor trash is added up on one line.
+  - the mats that drop from the mobs you're killing now (the ones you've killed in the last 3 minutes): how many you've looted, the chance a kill drops each, what each sells for, and how its price moved this week. Grey vendor trash is added up on one line.
 
   Right-click the overlay for options.
 - **The minimap button** opens the window; right-click it for settings, drag it to move it.
@@ -88,6 +88,8 @@ It compares that with the mob's health (from targeting it), its level and whethe
 
 Until someone loots a mob, its value per kill comes from the game database's loot table, or a guess from its level when it isn't in the database. The loot table counts as 20 kills, so real loot takes over as kills add up. The tooltip says where each figure comes from.
 
+**Drop chances on WoW: Forever.** The loot tables come from the original game, and WoW: Forever changed some drops and added others. So FarmForever also ships the drop chances players counted on WoW: Forever itself, from [Drop Tables](https://github.com/valcheffnet/DropTables): over 100,000 kills of about 2,600 mobs, skinning included. They're blended with the original tables, each counted kill weighing as much as one of the table's 20. A mob counted often therefore goes by what really drops on Forever, and the drops Forever added get a chance once players have seen them. A drop Forever added that never showed up in 50 or more counted kills is listed as rare. All of this is in the addon itself, so you don't need any other addon for it.
+
 **Mob density and respawns.** A spot is a tenth of the map each way. The looting and walking time per kill (12 seconds unless you change it) is for a spot with 8 spawns; with more mobs you walk less, with fewer you walk more (from half to two and a half times as long). And you can't kill mobs faster than they come back: with 2 mobs respawning every 5 minutes, you get at most 24 kills an hour however fast you are. The tooltip shows the spawns, respawn time and both kill rates.
 
 **Learning your real kill speed.** How fast you really kill (time in combat a kill) is compared with how fast your stats say you should, and the stats figure is corrected by it. With few kills of your own, players of your class, spec and level count instead.
@@ -109,7 +111,20 @@ Coin and items looted are recorded per mob and per spot, and the same goes for w
 
 **Prices.** FarmForever reads the auction house itself. When you open the auction house, it asks the game for the list of every auction and reads it in the background. The game allows that about once every 15 minutes. If TradeSkillMaster or Auctionator already asked, the game hands their list to FarmForever too, so nothing is scanned twice. It takes a fair price from the cheapest 15% of what's listed, so one silly cheap listing doesn't set the price.
 
-If several sources have a price, the newest one wins: your own scan, prices other players shared, or TradeSkillMaster or Auctionator when installed. Then:
+FarmForever also reads the prices other addons keep, when they're loaded:
+
+| Addon | What FarmForever reads |
+|---|---|
+| TradeSkillMaster | its market value (counted as a day old, since it's a two-week average) |
+| Auctionator | its price, and how many days old it is |
+| NaowhForever | Auction Prices: the lowest buyout from its scans, or from the prices it ships with |
+| Mastercraft | its price book; where it kept every listing, FarmForever takes its own fair price from them |
+| CheapUpgrades | the lowest price on the last day it saw the item |
+| OneForAll | its scan's prices of gear that binds when equipped |
+
+Other addons' prices are only read, as and when they're needed. FarmForever never changes them, and never shares them with other players: only your own scans are shared.
+
+If several sources have a price, the newest one wins: your own scan, prices other players shared, or one of these addons. Then:
 - the auction house's 5% cut comes off
 - items with only a few for sale count for less, since they sell slowly
 - items that bind when picked up count at the vendor price, and quest items at nothing
@@ -144,10 +159,12 @@ lua5.1 tests/run.lua
 - hidden ("secret") values
 - sharing in both directions, including bad messages
 - reading the auction house
+- prices from other addons: TradeSkillMaster, Auctionator, NaowhForever, Mastercraft, CheapUpgrades and OneForAll
 - ranking spots by level, gear and safety
 - the window, the overlay and the settings
 - the game database: loot tables, mob density, respawns and auction prices
-- what drops here, on the overlay
+- drop chances counted on WoW: Forever, blended into the loot tables
+- what drops from the mobs you're killing, on the overlay, as you move on to other mobs
 - spots players discover, and the chat announcement
 - learning kill speed, gathering, history, share codes and the minimap button
 
@@ -162,3 +179,9 @@ The game database (`FarmForever/Data.lua`) is built by `tools/build_data.py` fro
 - [QuestieDB](https://github.com/Questie/QuestieDB)'s WoW: Forever data (offered under GPL-3.0): its map bounds and spawn positions, to place spawns on Forever's maps, and its Forever changes to mobs, their spawns and drops
 
 The commits used are named at the top of the file.
+
+The drop chances counted on WoW: Forever (`FarmForever/Drops.lua`) are built by `tools/build_drops.py` from the shared database of [Drop Tables](https://github.com/valcheffnet/DropTables): data by **Forever Drop Tables contributors, https://github.com/valcheffnet/DropTables**, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). It includes counts from Blackthornes Farmer (MIT license, Copyright (c) 2026 Blackthornes), "Data from Efficient Games (https://efficient.games), licensed under CC BY 4.0" and "Data from Everloot (https://everloot.app), CC BY-SA 4.0". FarmForever changed it: it added up the counts of every group size and turned them into each item's chance a kill drops it. `Drops.lua` is shared under CC BY-SA 4.0 like its source; [FarmForever/LICENSE-DropTables.txt](FarmForever/LICENSE-DropTables.txt) has the notices and the license. Only Drop Tables' data is used, none of its code.
+
+```bash
+python tools/build_drops.py
+```

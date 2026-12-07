@@ -8,6 +8,7 @@ local W, H = 920, 470            -- starting size; the width follows the columns
 local TOP, BOTTOM = 160, 34      -- room above the list and below it
 local HEAD_Y, BAR2_Y = -138, -106  -- column headings, and the second row of controls
 local MIN_COL = 36
+local R_RARE_KILLS = 50 -- kills counted on WoW: Forever before a drop never seen counts as rare
 local frame, rows, header, scroll, tabs, unsafeBox, emptyText = nil, {}, {}, 0, {}, nil, nil
 local data = {}
 local viewLevel           -- the level the window shows farming for; nil is your own
@@ -36,7 +37,7 @@ end
 local SPOT_COLS = {
     { key = "place", title = "Place", w = 190 },
     { key = "mobs", title = "Mobs", w = 150 },
-    { key = "drops", title = "Main drops", w = 230, tip = "The items that make most of the money here, with what each sells for on the auction house now (from your scan, other players' scans, TradeSkillMaster or Auctionator, whichever is newest). Grey prices are vendor prices: no auction house price is known yet, or the vendor pays more. Hover a row for drop chances and price trends." },
+    { key = "drops", title = "Main drops", w = 230, tip = "The items that make most of the money here, with what each sells for on the auction house now (from your scan, other players' scans, or another price addon you have loaded, whichever is newest). Grey prices are vendor prices: no auction house price is known yet, or the vendor pays more. Hover a row for drop chances and price trends." },
     { key = "worth", title = "Expected", w = 120, sort = true, tip = "The best guess of what you'll make an hour here, and what the list is ranked by.\n\nUntil someone has farmed here it's the same as 'By your stats' (marked 'stats'). Once you or players like you farm here, it moves towards what was actually made: the more time farmed, the more the real results count, and your own time counts double. The trip there is allowed for when Polestar can time it." },
     { key = "trip", title = "Trip", w = 60, tip = "How long it takes to get there from where you are, by Polestar's travel planner (flight paths and boats included). Needs Polestar." },
     { key = "theory", title = "By your stats", w = 95, sort = true, tip = "Worked out from your character alone: how fast your level, gear and spec should kill these mobs, how much resting that needs, the time to loot and walk to the next one, and what they drop at today's prices. Never changes because of what anyone actually made." },
@@ -277,14 +278,17 @@ local function spotTooltip(owner, row)
             for id, per in pairs(g.drops or {}) do drops[#drops + 1] = { id = id, per = per, value = per * ns.price(id) } end
             table.sort(drops, function(a, b) return a.value > b.value end)
         end
+        local tableText = dm and dm.counted and ("its loot table and " .. dm.counted .. " kills counted on WoW: Forever")
+            or "its loot table"
         GameTooltip:AddLine(("Worth %s a kill%s."):format(C.money(m.perKill),
             row.guideOnly and " (a guess from what the guide says they drop)"
-            or m.fromData and (kills > 0 and (" (from its loot table and " .. kills .. " kills seen)") or " (from its loot table at your prices)")
+            or m.fromData and (kills > 0 and (" (from " .. tableText .. ", and " .. kills .. " kills seen by players of the addon)")
+                or (" (from " .. tableText .. ", at your prices)"))
             or kills > 0 and (" (from " .. kills .. " kills seen)") or " (a guess: nobody has looted one yet)"), 0.8, 0.8, 0.8)
         for _, d in ipairs(drops) do
-            GameTooltip:AddDoubleLine("  " .. ns.itemName(d.id), ("%.0f%% of kills, %s each"):format(math.min(d.per, 1) * 100, C.money(ns.price(d.id))), 1, 1, 1, 0.8, 0.8, 0.8)
+            GameTooltip:AddDoubleLine("  " .. ns.itemName(d.id), ("%s of kills, %s each"):format(ns.chanceText(math.min(d.per, 1)), C.money(ns.price(d.id))), 1, 1, 1, 0.8, 0.8, 0.8)
         end
-        -- Drops WoW: Forever added, whose chance nobody knows yet.
+        -- Drops WoW: Forever added, whose chance nobody has counted yet.
         local extra = m.fromData and dm and dm.extra
         if m.rough then
             GameTooltip:AddLine("  WoW: Forever added this mob, so how many there are, how fast they come back and what they drop are rough until players farm it.", 0.6, 0.8, 1, true)
@@ -295,7 +299,10 @@ local function spotTooltip(owner, row)
             table.sort(list, function(a, b) return a.p > b.p or (a.p == b.p and a.id < b.id) end)
             local names = {}
             for i = 1, math.min(4, #list) do names[#names + 1] = ns.itemName(list[i].id) .. " " .. C.money(list[i].p) end
-            GameTooltip:AddLine("  Also drops in WoW: Forever (chance not known yet): " .. table.concat(names, ", ")
+            -- Once players have counted enough kills, one that never dropped is rare.
+            local how = dm.counted and dm.counted >= R_RARE_KILLS and ("rare: none in the " .. dm.counted .. " kills counted")
+                or "chance not known yet"
+            GameTooltip:AddLine("  Also drops in WoW: Forever (" .. how .. "): " .. table.concat(names, ", ")
                 .. (#extra > 4 and (" and " .. (#extra - 4) .. " more") or ""), 0.6, 0.8, 1, true)
         end
     end

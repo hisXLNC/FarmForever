@@ -19,12 +19,15 @@ local function near(a, b, tol) return a and b and math.abs(a - b) <= (tol or 0.0
 local function fresh()
     package.loaded.wow = nil
     FarmForeverDB, StaticPopupDialogs = nil, {}
+    -- No other price addons unless a test loads one.
+    TSM_API, Auctionator, NaowhForever, MastercraftDB, CheapUpgrades, OneForAll = nil, nil, nil, nil, nil, nil
     function StaticPopup_Show(name) StaticPopupDialogs[name].OnAccept() end
     local W = require("wow")
     W.warrior()
     local ns = W.load("FarmForever")
     -- Scenes play in an empty world; the game database has a test of its own.
     ns.realData, ns.data = ns.data, nil
+    ns.realDrops, ns.drops = ns.drops, nil
     W.advance(20) -- logging in: stats read, channel joined
     return W, ns
 end
@@ -290,6 +293,76 @@ test("prices: bind on pickup, quest items and slow sellers", function()
     check(ns.price(101) == math.floor(100000 * 0.95 * 0.7 + 0.5) or near(ns.price(101), 100000 * 0.95 * 0.7, 1), "one listed: 70% of it: " .. ns.price(101))
     check(P.sellable(20) == 1 and P.sellable(1) == 0.7 and P.sellable(nil) == 0.9, "sell-through scale")
     check(ns.worthNote(101):match("only 1 for sale"), "tooltip explains: " .. ns.worthNote(101))
+end)
+
+test("prices: other price addons are read, the newest wins, and none is shared", function()
+    local W, ns = fresh()
+    local P, now, day = ns.prices, time(), 86400
+    W.items[14047] = { name = "Runecloth", quality = 1, sell = 400 }
+    W.items[12804] = { name = "Powerful Mojo", quality = 1, sell = 2000 }
+    W.items[13446] = { name = "Major Healing Potion", quality = 1, sell = 1000 }
+    W.items[9871] = { name = "Renegade Leggings", quality = 2, sell = 1500 }
+    check(P.worth(14047).why == "no auction house price yet", "no price anywhere: says so")
+    check(ns.worthNote(14047) == "vendor: no auction house price yet", "tooltip says why: " .. ns.worthNote(14047))
+    check(#P.addons() == 0, "no price addons loaded")
+
+    -- Mastercraft's saved book for this faction, with every listing: FarmForever's own fair price.
+    MastercraftDB = { prices = {
+        ["-Horde"] = { lastScan = now - day, items = {
+            [14047] = { p = 535, t = now - day, n = 60, tiers = { { 535, 2 }, { 540, 8 }, { 560, 50 } } },
+            [12804] = { p = 4000, t = now - day, gone = true },
+        } },
+        ["-Alliance"] = { items = { [13446] = { p = 9999, t = now } } },
+    } }
+    P.forget()
+    check(near(ns.price(14047), 540 * 0.95, 0.5), "Mastercraft: cheapest 15% of its listings, less the cut: " .. ns.price(14047))
+    check(ns.worthNote(14047):match("^Mastercraft"), "says where it's from: " .. ns.worthNote(14047))
+    check(ns.price(12804) == 2000, "none listed any more: vendor price")
+    check(ns.price(13446) == 1000, "the other faction's prices don't count")
+    MastercraftDB.prices["TestRealm-Horde"] = { items = { [14047] = { p = 700, t = now - day } } }
+    P.forget()
+    check(near(ns.price(14047), 700 * 0.95 * 0.9, 0.5), "a book named for this realm comes first: " .. ns.price(14047))
+    MastercraftDB.prices["TestRealm-Horde"] = nil
+    MastercraftDB.prices["Elsewhere-Horde"] = { items = { [14047] = { p = 1, t = now } } }
+    P.forget()
+    check(ns.price(14047) == 400, "two books for this faction and neither named for this realm: can't tell, so none")
+    MastercraftDB.prices["Elsewhere-Horde"] = nil
+
+    -- NaowhForever's list is newer for Runecloth, and knows how many are listed.
+    NaowhForever = {
+        AuctionPriceList = function() return { [14047] = 600, [12804] = 4796 }, now - 3600 end,
+        AuctionListed = function(id) return id == 14047 and 57 or nil end,
+    }
+    P.forget()
+    check(near(ns.price(14047), 600 * 0.95, 0.5) and P.worth(14047).from == "NaowhForever", "newest wins: NaowhForever's " .. ns.price(14047))
+    check(near(ns.price(12804), 4796 * 0.95 * 0.9, 0.5), "count unknown: counted at 90%: " .. ns.price(12804))
+
+    -- CheapUpgrades: the lowest price of the last day it saw an item.
+    CheapUpgrades = { History = { Stats = function(self, link)
+        if link == "item:13446" then return { current = 3878, day = math.floor(now / day) - 1 } end
+    end } }
+    -- OneForAll: gear that binds when equipped. A reader that fails doesn't stop the others.
+    OneForAll = { AHScan = { Age = function() return 7200 end, Price = function(id)
+        if id == 9871 then return 6000 end
+        error("broken")
+    end } }
+    P.forget()
+    check(near(ns.price(13446), 3878 * 0.95 * 0.9, 0.5) and P.worth(13446).from == "CheapUpgrades", "CheapUpgrades: " .. ns.price(13446))
+    check(near(ns.price(9871), 6000 * 0.95 * 0.9, 0.5) and P.worth(9871).from == "OneForAll", "OneForAll: " .. ns.price(9871))
+    check(near(ns.price(14047), 600 * 0.95, 0.5), "a failing addon doesn't stop the rest: " .. ns.price(14047))
+
+    -- Your own scan, newer still, wins; and only your own scan is ever shared.
+    check(#ns.share.encodePrices({ 14047, 12804, 13446, 9871 }, P.book(), P.realm()) == 0, "other addons' prices are never shared")
+    P.record(14047, 800, now, 100)
+    check(near(ns.price(14047), 800 * 0.95, 0.5) and P.worth(14047).from == "your scan", "your own newer scan wins")
+    check(#ns.share.encodePrices({ 14047, 12804, 13446, 9871 }, P.book(), P.realm()) == 1, "your own scan is shared")
+
+    local names = table.concat(P.addons(), ", ")
+    check(names == "NaowhForever, Mastercraft, CheapUpgrades, OneForAll", "addons listed: " .. names)
+    check(ns.priceSource():match("NaowhForever, Mastercraft, CheapUpgrades, OneForAll"), "window says so: " .. ns.priceSource())
+    local found
+    for _, l in ipairs(ns.checkReport()) do if l.what == "Other price addons" then found = l.detail end end
+    check(found == names, "/ff check says so: " .. tostring(found))
 end)
 
 test("ranking spots by level, gear and safety", function()
@@ -973,6 +1046,7 @@ test("the overlay shows what drops here and its price", function()
     end
     kill(W, "Creature-0-1-2-3-4280-019", 15, 200, 3000)
     ns.setOverlay(true)
+    ns.overlayRefresh()
     local lines = ns.overlayLines()
     local head, silk, junk
     for i, l in ipairs(lines) do
@@ -982,9 +1056,39 @@ test("the overlay shows what drops here and its price", function()
     end
     check(head, "a drops section")
     check(silk and silk[1]:match("x4") and silk[2]:match("47s"), "silk: 4 looted, 50s on the AH less the cut: " .. tostring(silk and silk[2]))
+    check(silk and silk[1]:match("80%%"), "silk: dropped from 4 of 5 kills: " .. tostring(silk and silk[1]))
     check(junk and junk[2]:match("40c"), "grey items on one line: " .. tostring(junk and junk[2]))
     ns.db.settings.overlayDrops = false
     for _, l in ipairs(ns.overlayLines()) do check(type(l) == "string" and not l:match("Drops here"), "can be switched off") end
+end)
+
+test("the overlay's drops follow the mobs you're killing now", function()
+    local W, ns = fresh()
+    W.items[4306] = { name = "Silk Cloth", quality = 1, sell = 150 }
+    W.items[2589] = { name = "Linen Cloth", quality = 1, sell = 13 }
+    target(W, MOB, 30)
+    for i = 1, 3 do
+        kill(W, "Creature-0-1-2-3-4280-01" .. i, 15, 200, 4306)
+        W.advance(12)
+    end
+    W.advance(150) -- walk over to other mobs; the session goes on
+    local OTHER = "Creature-0-1-2-3-4281-0000BBB"
+    target(W, OTHER, 30)
+    for i = 1, 4 do
+        kill(W, "Creature-0-1-2-3-4281-02" .. i, 15, 200, i <= 2 and 2589 or nil)
+        W.advance(12)
+    end
+    local s = ns.session()
+    check(s and s.kills == 7 and s.mobs[4280].kills == 3 and s.mobs[4281].items[2589] == 2, "the session counts each mob")
+    ns.setOverlay(true)
+    ns.overlayRefresh()
+    local silk, linen
+    for _, l in ipairs(ns.overlayLines()) do
+        if type(l) == "table" and l[1]:match("Silk Cloth") then silk = l end
+        if type(l) == "table" and l[1]:match("Linen Cloth") then linen = l end
+    end
+    check(not silk, "the mobs you left behind drop out")
+    check(linen and linen[1]:match("x2") and linen[1]:match("50%%"), "the new mob's drops: " .. tostring(linen and linen[1]))
 end)
 
 test("spots players discover are added and announced; your own kills beat the guesswork", function()
@@ -1027,7 +1131,7 @@ end)
 test("the real game database loads and gives sensible spots", function()
     local W, ns = fresh()
     local D = ns.realData
-    ns.data = D
+    ns.data, ns.drops = D, ns.realDrops
     check(D and D.mobs and D.spots and D.items and D.objects and D.nodes, "all parts there")
     local n = 0
     for _ in pairs(D.mobs) do n = n + 1 end
@@ -1070,6 +1174,49 @@ test("the real game database loads and gives sensible spots", function()
     local found
     for _, l in ipairs(ns.checkReport()) do if l.what:lower():match("data") then found = l end end
     check(found and found.state ~= "bad", "check reports the database")
+end)
+
+test("drop chances counted on WoW: Forever blend into the loot tables", function()
+    local W, ns = fresh()
+    ns.data = { mobs = {
+        [9001] = { "Old Mob", 30, 31, 0, 1000, 100, 200, 0, { 4306, 30, 2589, 10 }, { 4234, 50 }, { 215385, 215392 } },
+        [9002] = { "New Mob", 30, 30, 0, nil, nil, nil, 0, {}, nil, { 215385 } },
+    } }
+    ns.drops = { mobs = {
+        [9001] = { 80, { 4306, 50, 215385, 5 }, 10, { 4234, 80, 4304, 20 } },
+        [9002] = { 12, { 215385, 25 } },
+    } }
+    local m = ns.rank.dataMob(9001)
+    local loot = {}
+    for i = 1, #m.loot, 2 do loot[m.loot[i]] = m.loot[i + 1] end
+    check(m.counted == 80, "the kills counted")
+    check(near(loot[4306], (30 * 20 + 50 * 80) / 100, 1e-6), "the table counts as 20 kills: " .. tostring(loot[4306]))
+    check(near(loot[2589], 10 * 20 / 100, 1e-6), "a drop nobody saw on Forever fades: " .. tostring(loot[2589]))
+    check(near(loot[215385], 4, 1e-6) and #m.extra == 1 and m.extra[1] == 215392, "a counted Forever drop gets its chance")
+    local skin = {}
+    for i = 1, #m.skin, 2 do skin[m.skin[i]] = m.skin[i + 1] end
+    check(near(skin[4234], (50 * 20 + 80 * 10) / 30, 1e-6) and near(skin[4304], 20 * 10 / 30, 1e-6), "skinning too")
+    local new = ns.rank.dataMob(9002)
+    check(new.loot[1] == 215385 and near(new.loot[2], 25, 1e-6) and new.extra == nil, "a mob with no table goes by the counts")
+    check(new.new, "still a mob Forever added")
+    -- The real file loads and covers many of the database's mobs.
+    ns.data, ns.drops = ns.realData, ns.realDrops
+    check(ns.drops and ns.drops.kills > 10000, "Drops.lua loads")
+    local counted, extras, before = 0, 0, 0
+    for npc, d in pairs(ns.data.mobs) do
+        local dm = ns.rank.dataMob(npc)
+        if dm and dm.counted then counted = counted + 1 end
+        extras, before = extras + #(dm and dm.extra or {}), before + #(d[11] or {})
+    end
+    check(counted > 500, "mobs with counts: " .. counted)
+    check(extras < before, ("Forever drops still without a chance: %d of %d"):format(extras, before))
+    W.advance(1)
+end)
+
+test("drop chances read well", function()
+    local _, ns = fresh()
+    check(ns.chanceText(0.8) == "80%" and ns.chanceText(0.004) == "0.4%" and ns.chanceText(0.0004) == "0.04%", "percent with sensible digits")
+    check(ns.chanceText(0.00001) == "<0.01%" and ns.chanceText(0) == "0%" and ns.chanceText(nil) == "0%", "tiny and none")
 end)
 
 test("settings from an older version gain new options", function()

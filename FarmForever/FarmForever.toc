@@ -6,12 +6,13 @@
 ## Author: hisXLNC
 ## X-Website: https://github.com/hisXLNC/FarmForever
 ## SavedVariables: FarmForeverDB
-## OptionalDeps: Auctionator, TradeSkillMaster, TomTom, Polestar
+## OptionalDeps: Auctionator, TradeSkillMaster, NaowhForever, NaowhForever_QoL, Mastercraft, CheapUpgrades, OneForAll, TomTom
 ## IconTexture: Interface\Icons\INV_Misc_Coin_01
 ## AddonCompartmentFunc: FarmForever_Toggle
 
 Core.lua
 Data.lua
+Drops.lua
 Check.lua
 Calc.lua
 Prices.lua

@@ -55,11 +55,46 @@ R.MIN_RESPAWN = 60
 R.NEW_MOB_SPAWNS = 4
 local RANK_CLS = { [0] = "normal", [1] = "elite", [2] = "rareelite", [3] = "worldboss", [4] = "rare" }
 
-local mobCache, cacheFor = {}, nil
--- dataMob reads a mob from the game database: name, levels, class, health, coin and loot.
+-- blend puts what players counted on WoW: Forever (Drops.lua, from Drop Tables) together with
+-- the original game's loot table, both as { itemID, chance%, ... }: the table counts as
+-- DATA_KILLS kills and the counts as the kills they are, so a mob counted often goes by what
+-- drops on Forever. A mob with no table (one Forever added) goes by the counts alone. extra lists
+-- the drops Forever added that have no chance in the table; the ones that were counted get one
+-- and leave it. Returns the loot and what's left of extra.
+function R.blend(base, counted, kills, extra)
+    local w = (base and #base > 0) and R.DATA_KILLS or 0
+    local sum, order = {}, {}
+    local function add(list, weight)
+        for i = 1, #(list or {}), 2 do
+            local id = list[i]
+            if not sum[id] then sum[id] = 0 order[#order + 1] = id end
+            sum[id] = sum[id] + (list[i + 1] or 0) * weight
+        end
+    end
+    add(base, w)
+    add(counted, kills)
+    local loot = {}
+    local keep = {}
+    for _, id in ipairs(order) do
+        local c = sum[id] / (w + kills)
+        if c >= 0.01 then keep[#keep + 1] = { id, c } end
+    end
+    table.sort(keep, function(a, b) return a[2] > b[2] or (a[2] == b[2] and a[1] < b[1]) end)
+    for _, p in ipairs(keep) do loot[#loot + 1] = p[1] loot[#loot + 1] = p[2] end
+    local left
+    for _, id in ipairs(extra or {}) do
+        if not sum[id] then left = left or {} left[#left + 1] = id end
+    end
+    return loot, left
+end
+
+local mobCache, cacheFor, dropsFor = {}, nil, nil
+-- dataMob reads a mob from the game database: name, levels, class, health, coin and loot, its
+-- loot as counted on WoW: Forever blended in (counted: how many kills that was).
 function R.dataMob(npc)
     local all = ns.data and ns.data.mobs
-    if cacheFor ~= all then mobCache, cacheFor = {}, all end
+    local drops = ns.drops and ns.drops.mobs
+    if cacheFor ~= all or dropsFor ~= drops then mobCache, cacheFor, dropsFor = {}, all, drops end
     local d = all and all[npc]
     if not d then return end
     local m = mobCache[npc]
@@ -73,6 +108,18 @@ function R.dataMob(npc)
     m.cls = RANK_CLS[m.rank] or "normal"
     m.new = m.minCoin == nil -- added by WoW: Forever, so not in the original game's database
     if m.health and m.health > 0 then m.hp[m.max] = m.health end
+    local f = drops and drops[npc]
+    if f then
+        if (f[1] or 0) > 0 then
+            m.counted = f[1]
+            m.loot, m.extra = R.blend(m.loot, f[2], f[1], m.extra)
+        end
+        if (f[3] or 0) > 0 then
+            m.skinCounted = f[3]
+            m.skin = R.blend(m.skin, f[4], f[3])
+            if #m.skin == 0 then m.skin = nil end
+        end
+    end
     mobCache[npc] = m
     return m
 end
@@ -86,8 +133,8 @@ end
 -- dataValue is what a kill should be worth from the database: its coin, its loot table (each
 -- item's chance) and the odd world drop, plus its skins when you know Skinning; at your prices.
 -- Also returns each item's chance a kill. A mob with no coin figure (one WoW: Forever added)
--- gets the usual coin for its level. Drops Forever added (m.extra) have no known chance yet, so
--- they count for nothing until players loot them.
+-- gets the usual coin for its level. Drops Forever added (m.extra) that nobody has counted yet
+-- have no known chance, so they count for nothing until players loot them.
 function R.dataValue(m, price, me)
     local items = {}
     local function add(list, times)
@@ -280,7 +327,8 @@ function R.spots(db, char, me, price, opts)
                 local prior, priorItems, priorKills = C.coinGuess(math.max(mlvl, 1)), nil, C.PRIOR_KILLS
                 if dm then
                     prior, priorItems = dataValue(npc, dm)
-                    priorKills = R.DATA_KILLS
+                    -- Kills players counted on WoW: Forever are as good as loot seen here.
+                    priorKills = R.DATA_KILLS + (dm.counted or 0)
                 elseif g and mlvl >= g.min - 2 and mlvl <= g.max + 2 then
                     prior, priorItems = R.guideValue(g, mlvl, price), g.drops
                 end
@@ -302,18 +350,22 @@ function R.spots(db, char, me, price, opts)
                 local sp = s.spawns and s.spawns[npc]
                 local w = s.spawns and (sp and sp.count or 0.5) or math.max(m.kills, 1)
                 totalW = totalW + w
+                -- Each item's chance a kill of this mob, then added to the spot's by its share.
                 local per = {}
                 for id, q in pairs(d.items) do per[id] = q end
+                local outOf = math.max(d.kills, 1)
                 if priorItems and (dm or d.kills == 0) then
                     for id, chance in pairs(priorItems) do per[id] = (per[id] or 0) + chance * priorKills end
-                    for id, q in pairs(per) do items[id] = (items[id] or 0) + w * q / (d.kills + priorKills) end
-                else
-                    for id, q in pairs(per) do items[id] = (items[id] or 0) + w * q / math.max(d.kills, 1) end
+                    outOf = d.kills + priorKills
+                end
+                for id, q in pairs(per) do
+                    per[id] = q / outOf
+                    items[id] = (items[id] or 0) + w * per[id]
                 end
                 mobs[#mobs + 1] = { npc = npc, info = info, name = info.name or ("mob " .. npc), th = th, perKill = valuePerKill,
-                    w = w, status = status, why = why, yourTTK = m.ownKills > 0 and m.ownCombat / m.ownKills or nil,
+                    w = w, items = per, status = status, why = why, yourTTK = m.ownKills > 0 and m.ownCombat / m.ownKills or nil,
                     drops = d.kills, ownKills = m.ownKills, spawns = sp and sp.count, respawn = sp and sp.respawn,
-                    fromData = dm and d.kills < R.DATA_KILLS or nil, rough = dm and dm.new and d.kills < R.DATA_KILLS or nil }
+                    fromData = dm and d.kills < R.DATA_KILLS or nil, rough = dm and dm.new and d.kills + (dm.counted or 0) < R.DATA_KILLS or nil }
             end
         end
         if #mobs > 0 then
@@ -334,7 +386,7 @@ function R.spots(db, char, me, price, opts)
             local capped = cap and kph > cap
             if capped then kph = cap end
             local row = { key = s.key, map = s.map, cx = s.cx, cy = s.cy, mobs = mobs, status = status, why = why,
-                theory = kph * value / totalW * R.busyFactor(busy), busy = busy, main = main, over = over,
+                theory = kph * value / totalW * R.busyFactor(busy), busy = busy, main = main, over = over, items = items,
                 guide = guideAt[s.key], kph = kph, cap = cap, capped = capped, spawns = s.spawns and spawned or nil,
                 walk = overhead, mx = s.mx, my = s.my }
             if s.you.farm >= 120 then row.you, row.youTime = s.you.value / s.you.farm * 3600, s.you.farm end

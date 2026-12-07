@@ -7,8 +7,10 @@
 -- at the auction house update prices too. Other players of the addon on your realm and
 -- faction share the prices of things mobs drop, so prices stay current between your visits.
 --
--- The newest price wins: your own scan, prices shared by other players, or TradeSkillMaster /
--- Auctionator when installed. Nothing counts for less than a vendor pays for it.
+-- The newest price wins: your own scan, prices shared by other players, or another addon's
+-- prices when one is loaded: TradeSkillMaster, Auctionator, NaowhForever, Mastercraft,
+-- CheapUpgrades or OneForAll. Other addons' prices are read as they are, never kept or shared.
+-- Nothing counts for less than a vendor pays for it.
 
 local _, ns = ...
 local P = {}
@@ -85,10 +87,12 @@ function P.worth(id)
         return w
     end
     if ns.db.settings.vendorOnly or not quality or quality == 0 then return w end
-    local ah, _, from = P.auctionPrice(id)
-    if not ah then return w end
-    local own = P.book().own[id]
-    w.ah, w.from, w.supply = ah, from, own and own.n
+    local ah, _, from, supply = P.auctionPrice(id)
+    if not ah then
+        w.why = "no auction house price yet"
+        return w
+    end
+    w.ah, w.from, w.supply = ah, from, supply
     w.keep = P.sellable(w.supply)
     w.net = ah * (1 - P.AH_CUT) * w.keep
     if w.net > vendor then
@@ -111,28 +115,137 @@ function P.sharedPrice(book, id)
     if p then return p, newest end
 end
 
--- auctionPrice is the newest auction house price known for an item, and where it came from.
+-- Other addons' prices ------------------------------------------------------------------------
+--
+-- Each reader gives an item's price, when it was seen and how many were for sale (when known),
+-- or nothing when the addon isn't loaded or has no price. They're read through each addon's own
+-- functions where it has them, and only read: FarmForever never changes another addon's data.
+
+local function realmName()
+    local r = ns.call(GetNormalizedRealmName)
+    if not r or r == "" then r = ns.call(GetRealmName) end
+    if r ~= "" then return r end
+end
+
+-- forFaction picks this realm and faction's entry from a table kept per "Realm-Faction": the
+-- one named for this realm, or else the only one for this faction (WoW: Forever often gives no
+-- realm name). With several and none named for this realm, it can't tell, so it gives nothing.
+local function forFaction(books)
+    local faction = ns.call(UnitFactionGroup, "player")
+    if type(books) ~= "table" or not faction then return end
+    local realm = realmName()
+    if realm and type(books[realm .. "-" .. faction]) == "table" then return books[realm .. "-" .. faction] end
+    local found
+    for key, b in pairs(books) do
+        if type(key) == "string" and type(b) == "table" and key:sub(-#faction - 1) == "-" .. faction then
+            if found then return end
+            found = b
+        end
+    end
+    return found
+end
+
+local readers = {
+    -- TradeSkillMaster's market value averages the last two weeks; count it as a day old.
+    { name = "TradeSkillMaster", read = function(id, now)
+        if not (TSM_API and TSM_API.GetCustomPriceValue) then return end
+        return ns.call(TSM_API.GetCustomPriceValue, "dbmarket", "i:" .. id), now - DAY
+    end },
+    { name = "Auctionator", read = function(id, now)
+        local api = Auctionator and Auctionator.API and Auctionator.API.v1
+        if not (api and api.GetAuctionPriceByItemID) then return end
+        local age = api.GetAuctionAgeByItemID and ns.call(api.GetAuctionAgeByItemID, "FarmForever", id)
+        return ns.call(api.GetAuctionPriceByItemID, "FarmForever", id), now - (tonumber(age) or 3) * DAY
+    end },
+    -- NaowhForever's Auction Prices: the lowest buyout from its own scans, or from the prices of
+    -- every auction house it ships with. Its list leaves out TradeSkillMaster's and
+    -- Auctionator's, which are read above.
+    { name = "NaowhForever", read = function(id)
+        local N = NaowhForever
+        if type(N) ~= "table" or type(N.AuctionPriceList) ~= "function" then return end
+        local list, t = ns.call(N.AuctionPriceList)
+        if type(list) ~= "table" or type(t) ~= "number" then return end
+        local listed = type(N.AuctionListed) == "function" and ns.call(N.AuctionListed, id)
+        return list[id], t, tonumber(listed)
+    end },
+    -- Mastercraft has no functions for other addons, so its saved price book is read: per item
+    -- the lowest price, when it was seen, how many were listed and often every listing, from
+    -- which FarmForever takes its own fair price, as for its own scans.
+    { name = "Mastercraft", read = function(id)
+        local book = type(MastercraftDB) == "table" and forFaction(MastercraftDB.prices)
+        local e = book and type(book.items) == "table" and book.items[id]
+        if type(e) ~= "table" or e.gone or type(e.p) ~= "number" or type(e.t) ~= "number" then return end
+        local p, n = e.p, tonumber(e.n)
+        if type(e.tiers) == "table" and e.tiers[1] then
+            local listings, total = {}, 0
+            for _, tier in ipairs(e.tiers) do
+                if type(tier) == "table" and tonumber(tier[1]) and tonumber(tier[2]) then
+                    listings[#listings + 1] = { tier[1], tier[2] }
+                    total = total + tier[2]
+                end
+            end
+            p = P.marketPrice(listings) or p
+            n = n or (total > 0 and total or nil)
+        end
+        return p, e.t, n
+    end },
+    -- CheapUpgrades keeps the lowest price of the last day it saw each item, for every item in
+    -- a scan; count it as midday that day.
+    { name = "CheapUpgrades", read = function(id, now)
+        local H = type(CheapUpgrades) == "table" and CheapUpgrades.History
+        if type(H) ~= "table" or type(H.Stats) ~= "function" then return end
+        local s = ns.call(H.Stats, H, "item:" .. id)
+        if type(s) ~= "table" or type(s.day) ~= "number" then return end
+        return s.current, math.min(now, s.day * DAY + DAY / 2)
+    end },
+    -- OneForAll's scan keeps the cheapest of each piece of gear that binds when equipped.
+    { name = "OneForAll", read = function(id, now)
+        local S = type(OneForAll) == "table" and OneForAll.AHScan
+        if type(S) ~= "table" or type(S.Price) ~= "function" then return end
+        local age = type(S.Age) == "function" and tonumber((ns.call(S.Age)))
+        return ns.call(S.Price, id), now - (age or 7 * DAY)
+    end },
+}
+P.readers = readers
+
+-- addons lists the price addons that are loaded, for the window and /ff check.
+function P.addons()
+    local names = {}
+    local present = {
+        TradeSkillMaster = TSM_API ~= nil,
+        Auctionator = type(Auctionator) == "table" and Auctionator.API ~= nil,
+        NaowhForever = type(NaowhForever) == "table" and type(NaowhForever.AuctionPriceList) == "function",
+        Mastercraft = type(MastercraftDB) == "table" and type(MastercraftDB.prices) == "table",
+        CheapUpgrades = type(CheapUpgrades) == "table" and type(CheapUpgrades.History) == "table",
+        OneForAll = type(OneForAll) == "table" and type(OneForAll.AHScan) == "table",
+    }
+    for _, r in ipairs(readers) do
+        if present[r.name] then names[#names + 1] = r.name end
+    end
+    return names
+end
+
+-- auctionPrice is the newest auction house price known for an item, when it was seen, where it
+-- came from, and how many were for sale (when known).
 function P.auctionPrice(id, now)
     now = now or time()
     local book = P.book()
-    local best, bestT, from
-    local function offer(p, t, source)
-        if type(p) == "number" and p > 0 and (not bestT or t > bestT) then best, bestT, from = p, t, source end
+    local best, bestT, from, supply
+    local function offer(p, t, source, n)
+        if type(p) == "number" and p > 0 and type(t) == "number" and (not bestT or t > bestT) then
+            best, bestT, from, supply = p, t, source, n
+        end
     end
     local own = book.own[id]
-    if own then offer(own.p, own.t, "your scan") end
+    if own then offer(own.p, own.t, "your scan", own.n) end
     local sp, st = P.sharedPrice(book, id)
     if sp then offer(sp, st, "other players") end
-    if TSM_API and TSM_API.GetCustomPriceValue then
-        -- TradeSkillMaster's market value averages the last two weeks; count it as a day old.
-        offer(ns.call(TSM_API.GetCustomPriceValue, "dbmarket", "i:" .. id), now - DAY, "TradeSkillMaster")
+    for _, r in ipairs(readers) do
+        local ok, p, t, n = pcall(r.read, id, now)
+        if ok then offer(p, t, r.name, n) end
     end
-    local api = Auctionator and Auctionator.API and Auctionator.API.v1
-    if api and api.GetAuctionPriceByItemID then
-        local age = api.GetAuctionAgeByItemID and ns.call(api.GetAuctionAgeByItemID, "FarmForever", id)
-        offer(ns.call(api.GetAuctionPriceByItemID, "FarmForever", id), now - (tonumber(age) or 3) * DAY, "Auctionator")
-    end
-    return best, bestT, from
+    -- When the newest price doesn't say how many were for sale, your own scan's count stands in.
+    return best, bestT, from, supply or (own and own.n)
 end
 
 -- price is an item's worth to you in copper: what you'd actually keep from selling it.
@@ -174,8 +287,7 @@ function ns.priceSource()
     local shared = 0
     for _ in pairs(book.shared) do shared = shared + 1 end
     if shared > 0 then parts[#parts + 1] = shared .. " items priced by other players" end
-    if TSM_API then parts[#parts + 1] = "TradeSkillMaster" end
-    if Auctionator and Auctionator.API then parts[#parts + 1] = "Auctionator" end
+    for _, name in ipairs(P.addons()) do parts[#parts + 1] = name end
     return table.concat(parts, ", ")
 end
 

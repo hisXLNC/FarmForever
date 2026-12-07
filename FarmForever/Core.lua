@@ -34,6 +34,16 @@ function ns.call(f, ...)
     return unpack(r, 1, r.n)
 end
 
+-- chanceText writes a chance a kill (0.43 is "43%"): whole percents from 1%, and below that
+-- enough decimals that a rare drop doesn't show as 0%.
+function ns.chanceText(per)
+    local pct = (per or 0) * 100
+    if pct >= 1 then return ("%d%%"):format(pct + 0.5) end
+    if pct >= 0.095 then return ("%.1f%%"):format(pct) end
+    if pct >= 0.01 then return ("%.2f%%"):format(pct) end
+    return pct > 0 and "<0.01%" or "0%"
+end
+
 function ns.print(text)
     DEFAULT_CHAT_FRAME:AddMessage("|cffffcc33FarmForever|r: " .. text)
 end

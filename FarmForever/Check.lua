@@ -69,9 +69,7 @@ function ns.checkReport()
         add(MAYBE, "Reading the auction house", "open the auction house once")
     end
     add(count("browse") > 0 and OK or MAYBE, "Prices from searches", ("%d searches seen"):format(count("browse")))
-    local others = {}
-    if TSM_API then others[#others + 1] = "TradeSkillMaster" end
-    if Auctionator and Auctionator.API then others[#others + 1] = "Auctionator" end
+    local others = ns.prices.addons()
     add(OK, "Other price addons", #others > 0 and table.concat(others, ", ") or "none (not needed)")
 
     if not ns.db.settings.share then
@@ -91,6 +89,9 @@ function ns.checkReport()
     if TomTom then routes[#routes + 1] = "TomTom" end
     add(OK, "Route arrows", #routes > 0 and table.concat(routes, ", ") or "none (the map pin still works)")
     add(ns.data and OK or MAYBE, "Game database", ns.data and ("%s, built %s"):format(ns.data.sources or "?", ns.data.built or "?") or "not included")
+    local dr = ns.drops
+    add(dr and OK or MAYBE, "Forever drop chances", dr and ("%d kills counted (%s), built %s"):format(dr.kills or 0, dr.source or "?", dr.built or "?")
+        or "not included: drops go by the original game's loot tables")
     return lines
 end
 

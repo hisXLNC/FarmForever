@@ -223,6 +223,36 @@ if fv then
     check(fv.added == newMobs, "forever.added %d but %d mobs without coin data", fv.added, newMobs)
 end
 check(size < 4 * 1024 * 1024, "file size %d over 4 MB", size)
+
+-- Drops.lua (tools/build_drops.py): drop chances counted on WoW: Forever ------------
+local dropsPath = path:gsub("Data%.lua$", "Drops.lua")
+local dropsFile = loadfile(dropsPath)
+if check(dropsFile, "%s loads", dropsPath) then
+    dropsFile("FarmForever", ns)
+    local dr = ns.drops
+    if check(type(dr) == "table" and type(dr.mobs) == "table", "Drops.lua sets ns.drops.mobs") then
+        check(type(dr.built) == "string" and dr.built:match("^%d%d%d%d%-%d%d%-%d%d$"), "drops built date %s", tostring(dr.built))
+        local mobs, inData, kills = 0, 0, 0
+        for npc, f in pairs(dr.mobs) do
+            local what = ("drops mob %s"):format(tostring(npc))
+            mobs = mobs + 1
+            if d.mobs[npc] then inData = inData + 1 end
+            check(type(npc) == "number" and type(f[1]) == "number" and f[1] >= 0 and f[1] % 1 == 0, "%s kills", what)
+            check(type(f[2]) == "table" and #f[2] % 2 == 0, "%s loot list shape", what)
+            for i = 1, #f[2], 2 do
+                check(type(f[2][i]) == "number" and f[2][i + 1] > 0 and f[2][i + 1] <= 100, "%s item %s chance %s", what, tostring(f[2][i]), tostring(f[2][i + 1]))
+            end
+            if f[3] ~= nil then
+                check(f[3] > 0 and type(f[4]) == "table" and #f[4] > 0 and #f[4] % 2 == 0, "%s skinning", what)
+            end
+            kills = kills + f[1]
+        end
+        check(kills == dr.kills, "drops kills %d but the mobs add up to %d", dr.kills or -1, kills)
+        check(inData >= 500, "only %d mobs with counts are in Data.lua", inData)
+        print(("Drops.lua %s (%s): %d mobs (%d in Data.lua), %d kills, %d skinned corpses")
+            :format(dr.built, tostring(dr.source), mobs, inData, kills, dr.skinned or 0))
+    end
+end
 if failures > 0 then
     print(failures .. " check(s) failed")
     os.exit(1)
