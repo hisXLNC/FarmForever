@@ -109,12 +109,30 @@ function ns.session(now)
     if s and now - s.last > 300 then
         ns.char.lastSession = s
         ns.char.session = nil
+        ns.keepSession(s)
         s = nil
     end
     return s
 end
 
+-- keepSession adds a finished session to the history (the last 200), valued at today's prices.
+function ns.keepSession(s)
+    if s.kills < 3 then return end
+    local value = s.coin
+    for id, q in pairs(s.items) do value = value + q * ns.price(id) end
+    local where, most = nil, 0
+    for key, n in pairs(s.spots or {}) do
+        if n > most then where, most = key, n end
+    end
+    ns.char.history = ns.char.history or {}
+    local h = ns.char.history
+    h[#h + 1] = { start = s.start, sec = math.max(60, s.last - s.start), kills = s.kills, value = math.floor(value + 0.5),
+        spot = where, level = ns.stats().level, items = s.items, coin = s.coin }
+    while #h > 200 do table.remove(h, 1) end
+end
+
 function ns.resetSession()
+    if ns.char.session then ns.keepSession(ns.char.session) end
     ns.char.session = nil
 end
 
@@ -126,6 +144,12 @@ local function sessionKill()
         ns.char.session = s
     end
     s.kills, s.last = s.kills + 1, now
+    local map, cx, cy = ns.whereAmI()
+    if map then
+        s.spots = s.spots or {}
+        local key = ns.spotKey(map, cx, cy)
+        s.spots[key] = (s.spots[key] or 0) + 1
+    end
     if lastCombat and not lastCombat.counted then
         lastCombat.counted = true
         s.combat = s.combat + lastCombat.dur

@@ -5,12 +5,14 @@ local C = ns.calc
 
 local ROW_H, MAX_ROWS = 22, 40
 local W, H = 920, 470            -- starting size; the width follows the columns, the height is yours
-local TOP, BOTTOM = 132, 34      -- room above the list and below it
+local TOP, BOTTOM = 160, 34      -- room above the list and below it
+local HEAD_Y, BAR2_Y = -138, -106  -- column headings, and the second row of controls
 local MIN_COL = 36
 local frame, rows, header, scroll, tabs, unsafeBox, emptyText = nil, {}, {}, 0, {}, nil, nil
 local data = {}
 local viewLevel           -- the level the window shows farming for; nil is your own
 local levelBox, mineButton
+local levelWidgets = {}
 
 -- viewStats is your character at the level the window shows: yourself, or imagined at another
 -- level geared as well for it as you are now for yours.
@@ -42,6 +44,24 @@ local SPOT_COLS = {
     { key = "players", title = "Players like you", w = 110, sort = true, tip = "What players of about your level and gear made an hour here (the middle of them)." },
     { key = "status", title = "For you", w = 120, tip = "Whether you can farm here, judged against your character:\n\n|cff55dd55safe|r: the mobs are at most 1 level above you, not elites you can't handle, die in under a minute, and cost you less than 60% of your health each.\n|cffffaa33risky|r: 2 levels above you, or each kill costs most of your health, or players like you sometimes die there.\n|cffff5555can't|r: 3+ levels above you, elites, would likely kill you, take over a minute each, or players like you often die there (hidden unless you tick 'Show places you can't farm').\n\nHealth cost uses your health and armor against the mobs' level. Hover a row for the reason." },
 }
+local GATHER_COLS = {
+    { key = "place", title = "Place", w = 190 },
+    { key = "nodes", title = "Nodes", w = 170 },
+    { key = "drops", title = "Main drops", w = 230, tip = "What a node there gives, with auction house prices (white) or vendor prices (grey)." },
+    { key = "worth", title = "Expected", w = 120, tip = "The best guess of what you'll make an hour gathering here. Until someone gathers here it's worked out from the game database: how many nodes there are, how fast they come back, about 40 seconds riding between nodes, and what a node gives at today's prices." },
+    { key = "you", title = "You made", w = 80 },
+    { key = "players", title = "Players", w = 100, tip = "What other FarmForever players made an hour gathering here (the middle of them)." },
+    { key = "status", title = "For you", w = 130, tip = "Whether your Herbalism or Mining skill is high enough for the nodes there." },
+}
+local HISTORY_COLS = {
+    { key = "when", title = "When", w = 130 },
+    { key = "place", title = "Where", w = 260 },
+    { key = "time", title = "Time", w = 80 },
+    { key = "kills", title = "Kills", w = 60 },
+    { key = "gold", title = "Made", w = 100 },
+    { key = "gph", title = "Per hour", w = 100 },
+    { key = "level", title = "Level", w = 60 },
+}
 local DUNGEON_COLS = {
     { key = "name", title = "Dungeon", w = 230 },
     { key = "levels", title = "Levels seen", w = 90 },
@@ -72,6 +92,18 @@ local function place(row)
     local name = ns.mapName(row.map)
     if row.guide and row.guide.area then name = name .. ": " .. row.guide.area end
     return ("%s |cffaaaaaa(%d, %d)|r"):format(name, x * 100 + 0.5, y * 100 + 0.5)
+end
+
+local function spotPlace(key)
+    local map, cx, cy = (key or ""):match("^(%d+):(%d+):(%d+)$")
+    if not map then return "somewhere" end
+    return place({ map = tonumber(map), cx = tonumber(cx), cy = tonumber(cy) })
+end
+
+local function duration(sec)
+    sec = math.floor(sec)
+    if sec >= 3600 then return ("%dh %02dm"):format(sec / 3600, (sec % 3600) / 60) end
+    return ("%dm"):format(sec / 60)
 end
 
 local GUIDE = "|cff66bbff"
@@ -237,6 +269,20 @@ local function spotTooltip(owner, row)
     GameTooltip:Show()
 end
 
+local function historyTooltip(owner, row)
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:AddLine(date("%A %d %B, %H:%M", row.start) .. " at " .. spotPlace(row.spot))
+    GameTooltip:AddLine(("%d kills in %s: %s, %s an hour."):format(row.kills, duration(row.sec), C.money(row.value), C.money(row.value / row.sec * 3600)), 1, 1, 1)
+    GameTooltip:AddLine("Coin: " .. C.money(row.coin or 0), 0.8, 0.8, 0.8)
+    local list = {}
+    for id, q in pairs(row.items or {}) do list[#list + 1] = { id = id, q = q, v = q * ns.price(id) } end
+    table.sort(list, function(a, b) return a.v > b.v end)
+    for i = 1, math.min(6, #list) do
+        GameTooltip:AddDoubleLine(("  %dx %s"):format(list[i].q, ns.itemName(list[i].id)), C.money(list[i].v) .. " now", 1, 1, 1, 0.8, 0.8, 0.8)
+    end
+    GameTooltip:Show()
+end
+
 local function dungeonTooltip(owner, row)
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
     GameTooltip:AddLine(row.name)
@@ -250,12 +296,30 @@ end
 
 -- Filling the window ----------------------------------------------------------------------------
 
-local function cols() return ns.db.settings.tab == "dungeons" and DUNGEON_COLS or SPOT_COLS end
+local COLS = { spots = SPOT_COLS, gather = GATHER_COLS, dungeons = DUNGEON_COLS, history = HISTORY_COLS }
+local function tab() return COLS[ns.db.settings.tab] and ns.db.settings.tab or "spots" end
+local function cols() return COLS[tab()] end
+
+-- historyRows lists your finished sessions, newest first, with today's total on top.
+local function historyRows()
+    local list = {}
+    local h = ns.char.history or {}
+    for i = #h, 1, -1 do list[#list + 1] = h[i] end
+    return list
+end
 
 local function setRow(r, row)
     r.row = row
     local texts
-    if ns.db.settings.tab == "dungeons" then
+    if tab() == "history" then
+        texts = { date("%a %d %b %H:%M", row.start), spotPlace(row.spot), duration(row.sec), tostring(row.kills),
+            "|cffffd100" .. C.money(row.value) .. "|r", gph(row.value / row.sec * 3600), tostring(row.level or "") }
+    elseif tab() == "gather" then
+        local names = table.concat(row.names or {}, ", ")
+        texts = { place(row), names, dropsText(row), "|cffffd100" .. gph(row.expected) .. "|r" .. ((row.you or row.players) and "" or " |cff888888stats|r"),
+            gph(row.you), row.players and (gph(row.players) .. " |cffaaaaaa(" .. row.playersN .. ")|r") or gph(nil),
+            COLOR[row.status] .. (row.status == "ok" and "skill OK" or (row.why or "")) .. "|r" }
+    elseif tab() == "dungeons" then
         texts = { row.name, row.minLevel and (row.minLevel == row.maxLevel and tostring(row.minLevel) or (row.minLevel .. "-" .. row.maxLevel)) or "",
             gph(row.you), row.players and (gph(row.players) .. " |cffaaaaaa(" .. row.playersN .. ")|r") or gph(nil),
             (row.minutes or row.playerMinutes) and (math.floor((row.minutes or row.playerMinutes) + 0.5) .. " min") or "",
@@ -300,7 +364,7 @@ local function layoutColumns()
     for i, col in ipairs(cols()) do
         local w = ns.colWidth(col)
         header[i]:ClearAllPoints()
-        header[i]:SetPoint("TOPLEFT", frame, "TOPLEFT", x, -112)
+        header[i]:SetPoint("TOPLEFT", frame, "TOPLEFT", x, HEAD_Y)
         header[i]:SetSize(w, 18)
         header[i].text:SetText(col.title .. (((ns.db.settings.sort or "worth") == col.key and col.sort) and " v" or ""))
         header[i].col = col
@@ -352,18 +416,24 @@ function ns.refresh()
     if levelBox and not levelBox:HasFocus() then levelBox:SetText(tostring(s.level or "")) end
     if mineButton then mineButton:SetShown(s.imagined and true or false) end
     local opts = { overhead = ns.db.settings.overhead, showUnsafe = ns.db.settings.showUnsafe, sort = ns.db.settings.sort }
-    if ns.db.settings.tab == "dungeons" then
+    if tab() == "dungeons" then
         data = ns.rank.dungeons(ns.db, ns.char, s, ns.price)
+    elseif tab() == "gather" then
+        data = ns.gather.spots(ns.db, ns.char, ns.readStats(), ns.price, opts)
+    elseif tab() == "history" then
+        data = historyRows()
     else
         data = ns.rank.spots(ns.db, ns.char, s, ns.price, opts)
     end
     local a, b = headline()
     frame.line1:SetText(a)
     frame.line2:SetText(b)
-    for i, t in ipairs(tabs) do
-        if (i == 1) == (ns.db.settings.tab ~= "dungeons") then t:LockHighlight() else t:UnlockHighlight() end
+    for _, t in ipairs(tabs) do
+        if t.key == tab() then t:LockHighlight() else t:UnlockHighlight() end
     end
-    unsafeBox:SetShown(ns.db.settings.tab ~= "dungeons")
+    unsafeBox:SetShown(tab() == "spots" or tab() == "gather")
+    for _, w in ipairs(levelWidgets) do w:SetShown(tab() == "spots" or tab() == "dungeons") end
+    if mineButton and not (tab() == "spots" or tab() == "dungeons") then mineButton:Hide() end
     unsafeBox:SetChecked(ns.db.settings.showUnsafe)
     layoutColumns()
     local shown = visibleRows()
@@ -373,15 +443,29 @@ function ns.refresh()
         if row then setRow(r, row) else r:Hide() end
     end
     if #data == 0 then
-        emptyText:SetText(ns.db.settings.tab == "dungeons"
-            and "No dungeon runs at about your level yet. Runs you do, and runs other players share, show up here."
-            or "Nothing here yet. Target or kill some mobs out in the world, and spots fill in as you and other players play.\nSpots you can't farm are hidden; tick the box above to see them.")
+        emptyText:SetText(({
+            dungeons = "No dungeon runs at about your level yet. Runs you do, and runs other players share, show up here.",
+            gather = "No gathering spots yet. Herb and ore nodes you or other players gather show up here.",
+            history = "No finished sessions yet. A session ends 5 minutes after your last kill, or when you start a new one.",
+        })[tab()] or "Nothing here yet. Target or kill some mobs out in the world, and spots fill in as you and other players play.\nSpots you can't farm are hidden; tick the box above to see them.")
         emptyText:Show()
     else
         emptyText:Hide()
     end
-    frame.footer:SetText(#data > 0 and ("%d %s, best first. Expected = by your stats until you or players like you farm there. Hover a row for details; drag column edges to resize.")
-        :format(#data, ns.db.settings.tab == "dungeons" and "dungeons" or "spots") or "")
+    local footer = ""
+    if #data > 0 and tab() == "history" then
+        local today, week, todaySec = 0, 0, 0
+        local midnight = time() - (time() % 86400)
+        for _, h in ipairs(data) do
+            if h.start >= midnight then today, todaySec = today + h.value, todaySec + h.sec end
+            if h.start >= time() - 7 * 86400 then week = week + h.value end
+        end
+        footer = ("Today: %s in %s. Last 7 days: %s. Values at the prices when each session ended."):format(C.money(today), duration(todaySec), C.money(week))
+    elseif #data > 0 then
+        footer = ("%d %s, best first. Expected = by your stats until you or players like you farm there. Hover a row for details; drag column edges to resize.")
+            :format(#data, ({ dungeons = "dungeons", gather = "gathering spots" })[tab()] or "spots")
+    end
+    frame.footer:SetText(footer)
 end
 
 -- setColWidth changes a column's width (nil puts it back) and lays the window out again.
@@ -410,7 +494,7 @@ ns._ui = { dropsText = dropsText } -- for tests
 -- your map (Route.lua).
 local function pin(row)
     local x, y = where(row)
-    local title = row.guide and row.guide.area or (row.mobs[1] and row.mobs[1].name)
+    local title = row.title or (row.guide and row.guide.area) or (row.mobs[1] and row.mobs[1].name)
     local by, pinned = ns.route.go(row.map, x, y, title, row.key)
     local routed = by and (pinned and (by .. " and your map") or by) or (pinned and "your map")
     if routed then
@@ -462,11 +546,12 @@ local function build()
     f.line2:SetWidth(W - 28)
     f.line2:SetJustifyH("LEFT")
 
-    for i, t in ipairs({ { "spots", "Farm spots" }, { "dungeons", "Dungeons" } }) do
+    for i, t in ipairs({ { "spots", "Farm spots" }, { "gather", "Gathering" }, { "dungeons", "Dungeons" }, { "history", "History" } }) do
         local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-        b:SetSize(110, 22)
-        b:SetPoint("TOPLEFT", 12 + (i - 1) * 116, -78)
+        b:SetSize(104, 22)
+        b:SetPoint("TOPLEFT", 12 + (i - 1) * 108, -78)
         b:SetText(t[2])
+        b.key = t[1]
         b:SetScript("OnClick", function()
             ns.db.settings.tab, scroll = t[1], 0
             ns.refresh()
@@ -486,7 +571,7 @@ local function build()
 
     unsafeBox = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
     unsafeBox:SetSize(24, 24)
-    unsafeBox:SetPoint("TOPLEFT", 260, -77)
+    unsafeBox:SetPoint("TOPLEFT", 12, BAR2_Y + 1)
     local label = unsafeBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     label:SetPoint("LEFT", unsafeBox, "RIGHT", 2, 0)
     label:SetText("Show places you can't farm")
@@ -498,11 +583,11 @@ local function build()
     -- Level picker: see where to farm at another level. Type a level, use the arrows, or
     -- scroll the mouse wheel over it; "Mine" goes back to your own.
     local levelLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    levelLabel:SetPoint("TOPLEFT", 470, -83)
+    levelLabel:SetPoint("TOPLEFT", 240, BAR2_Y - 5)
     levelLabel:SetText("For level")
     local down = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
     down:SetSize(22, 22)
-    down:SetPoint("TOPLEFT", 528, -78)
+    down:SetPoint("TOPLEFT", 298, BAR2_Y)
     down:SetText("<")
     levelBox = CreateFrame("EditBox", nil, f, "InputBoxTemplate")
     levelBox:SetSize(30, 20)
@@ -534,6 +619,7 @@ local function build()
     end)
     levelBox:EnableMouseWheel(true)
     levelBox:SetScript("OnMouseWheel", function(_, delta) ns.setViewLevel(shown() + delta) end)
+    levelWidgets = { levelLabel, down, levelBox, up }
     for _, w in ipairs({ down, up, levelBox, mineButton }) do
         w:HookScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -618,11 +704,13 @@ local function build()
             r.cells[c] = fs
         end
         r:SetScript("OnEnter", function(self)
-            if ns.db.settings.tab == "dungeons" then dungeonTooltip(self, self.row) else spotTooltip(self, self.row) end
+            if tab() == "dungeons" then dungeonTooltip(self, self.row)
+            elseif tab() == "history" then historyTooltip(self, self.row)
+            else spotTooltip(self, self.row) end
         end)
         r:SetScript("OnLeave", function() GameTooltip:Hide() end)
         r:SetScript("OnClick", function(self)
-            if ns.db.settings.tab ~= "dungeons" then pin(self.row) end
+            if tab() == "spots" or tab() == "gather" then pin(self.row) end
         end)
         rows[i] = r
     end

@@ -212,6 +212,8 @@ function S.decode(sender, text, now)
         end
         P.forget()
         return true
+    elseif kind == "G" and #f >= 7 then
+        return ns.gather.decode(crowdOf(sender, now), f, now)
     elseif kind == "K" and #f >= 6 then
         if f[2] ~= "" and not CLASSES[f[2]] then return false end
         return ns.learn.decode(crowdOf(sender, now), f, now)
@@ -333,6 +335,7 @@ function S.outgoing(onlyNew)
             for _, l in ipairs(S.encodeRun(a, s.class)) do lines[#lines + 1] = l end
         end
     end
+    for _, l in ipairs(ns.gather.outgoing(since)) do lines[#lines + 1] = l end
     local speed = ns.learn.encode(s)
     if speed then lines[#lines + 1] = speed end
     local book = ns.prices.book()

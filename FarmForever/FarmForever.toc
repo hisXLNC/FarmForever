@@ -19,6 +19,7 @@ Share.lua
 Guide.lua
 Rank.lua
 Learn.lua
+Gather.lua
 Route.lua
 Overlay.lua
 Settings.lua

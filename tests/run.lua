@@ -780,6 +780,90 @@ test("kill speed is learned from real fights, yours and other players'", functio
     check(near(L.ownSpeed(ns.stats()), 0.5, 0.01), "own speed not fooled by the correction itself")
 end)
 
+test("gathering: nodes counted, shared, ranked, and skill checked", function()
+    local W, ns = fresh()
+    local G = ns.gather
+    W.items[2447] = { name = "Peacebloom", quality = 1, sell = 10 }
+    W.items[765] = { name = "Silverleaf", quality = 1, sell = 12 }
+    local function gather(guid, item, qty)
+        W.loot = { { kind = 1, link = "|Hitem:" .. item .. ":0|h[x]|h", sources = { guid, qty } } }
+        W.fire("LOOT_READY")
+        W.fire("LOOT_SLOT_CLEARED", 1)
+        W.fire("LOOT_CLOSED")
+        W.loot = {}
+    end
+    for i = 1, 6 do
+        gather("GameObject-0-1-2-3-1618-00" .. i, 2447, 2)
+        W.advance(45)
+    end
+    local r
+    for _, g in pairs(ns.char.gather) do r = g end
+    check(r and r.obj == 1618 and r.nodes == 6 and r.items[2447] == 12, "six nodes, twelve herbs")
+    check(near(r.farm, 30 + 5 * 45, 1), "gathering time: " .. r.farm)
+    for _ in pairs(ns.char.kills) do check(false, "nodes aren't mob kills") end
+    -- Looking in the same node again counts what you take, but not another node.
+    gather("GameObject-0-1-2-3-1618-001", 2447, 1)
+    check(r.nodes == 6, "same node once")
+    -- Shared and read back.
+    local line = G.encode(r)
+    check(line:match("^G|1618|1429|4|6|6|255|2447:13$"), "encoded (with the herb taken on the second look): " .. line)
+    check(ns.share.decode("Herbalist-R", line), "decoded")
+    check(not ns.share.decode("Cheat-R", "G|1618|1429|4|6|100|10|2447:12"), "100 nodes in 10 seconds ignored")
+    check(not ns.share.decode("Cheat-R", "G|1618|1429|4|6|6|255|2447:999"), "999 herbs from 6 nodes ignored")
+    -- Ranked, with the database saying what nodes need.
+    ns.data = { objects = { [1618] = { "Peacebloom", "Herbalism", 1, { 2447, 100 } }, [1617] = { "Silverleaf", "Herbalism", 1, { 765, 100 } },
+        [2041] = { "Liferoot", "Herbalism", 150, { 3357, 100 } } },
+        nodes = { { 1429, 7, 7, 0.75, 0.75, { 1617, 12, 300 } }, { 1429, 8, 8, 0.85, 0.85, { 2041, 8, 600 } } }, items = { [3357] = { "Liferoot", 1, 25, 0 } } }
+    local s = ns.stats()
+    s.profs = { Herbalism = 60 }
+    local rows = G.spots(ns.db, ns.char, s, ns.price, {})
+    local by = {}
+    for _, row in ipairs(rows) do by[row.key] = row end
+    check(by["1429:4:6"] and by["1429:4:6"].you and by["1429:4:6"].names[1] == "Peacebloom", "your herb spot ranked with what you made")
+    check(by["1429:7:7"] and by["1429:7:7"].theory > 0 and not by["1429:7:7"].you, "a database spot nobody gathered has a should-make figure")
+    check(near(by["1429:7:7"].theory, 1.5 * 12 * 90, 1), "90 nodes an hour at 1.5 x 12c: " .. by["1429:7:7"].theory)
+    check(not by["1429:8:8"], "Liferoot needs 150 Herbalism: hidden")
+    rows = G.spots(ns.db, ns.char, s, ns.price, { showUnsafe = true })
+    for _, row in ipairs(rows) do by[row.key] = row end
+    check(by["1429:8:8"].status == "no" and by["1429:8:8"].why == "needs Herbalism 150", "says why: " .. tostring(by["1429:8:8"].why))
+    -- Respawns cap it: 2 nodes taking 30 minutes each give at most 4 an hour.
+    ns.data.nodes[3] = { 1429, 9, 9, 0.95, 0.95, { 1617, 2, 1800 } }
+    rows = G.spots(ns.db, ns.char, s, ns.price, {})
+    for _, row in ipairs(rows) do by[row.key] = row end
+    check(near(by["1429:9:9"].theory, 1.5 * 12 * 4, 0.5), "capped by respawn: " .. by["1429:9:9"].theory)
+    ns.data = nil
+end)
+
+test("history keeps finished sessions", function()
+    local W, ns = fresh()
+    target(W, MOB, 30)
+    for i = 1, 4 do
+        kill(W, "Creature-0-1-2-3-4280-05" .. i, 15, 300)
+        W.advance(15)
+    end
+    W.advance(400)
+    check(ns.session() == nil, "session over")
+    local h = ns.char.history
+    check(h and #h == 1 and h[1].kills == 4 and h[1].value == 1200 and h[1].spot == "1429:4:6", "kept: " .. tostring(h and h[1] and h[1].value))
+    -- Starting a new one by hand keeps the old one too; sessions under 3 kills aren't kept.
+    for i = 1, 3 do
+        kill(W, "Creature-0-1-2-3-4280-06" .. i, 15, 100)
+        W.advance(15)
+    end
+    SlashCmdList.FARMFOREVER("new")
+    check(#ns.char.history == 2, "kept when starting a new session")
+    kill(W, "Creature-0-1-2-3-4280-0700", 15, 100)
+    W.advance(400)
+    ns.session()
+    check(#ns.char.history == 2, "a 1-kill session isn't kept")
+    ns.db.settings.tab = "history"
+    SlashCmdList.FARMFOREVER("")
+    check(FarmForeverFrame.footer.text:match("^Today: "), "footer totals today: " .. tostring(FarmForeverFrame.footer.text))
+    ns.db.settings.tab = "gather"
+    ns.refresh()
+    check(FarmForeverFrame:IsShown(), "gathering tab shows")
+end)
+
 test("settings from an older version gain new options", function()
     package.loaded.wow = nil
     FarmForeverDB = { schema = 1, settings = { share = false } }

@@ -1,0 +1,274 @@
+-- Gather: herbs, ore and anything else you loot from the world rather than from a mob.
+--
+-- Nodes are counted from what you loot, like kills, and gathering time is the time between
+-- nodes on the same map. Records are kept per kind of node and spot, shared with other
+-- players, and ranked like farm spots. With the game database (Data.lua), every herb and ore
+-- spawn on the map is known, so spots get a should-make figure before anyone gathers there:
+-- nodes an hour (travel between nodes, capped by how fast they respawn) times what a node
+-- holds at your prices. Spots needing more skill than you have are marked.
+
+local _, ns = ...
+local C = ns.calc
+local G = {}
+ns.gather = G
+
+G.SECONDS_PER_NODE = 40  -- riding to the next node and gathering it
+G.PER_LOOT = 1.5         -- a herb or ore drop is 1-2 (sometimes more) of the item
+
+function ns.objectOf(guid)
+    guid = ns.known(guid)
+    if type(guid) ~= "string" then return end
+    local kind, _, _, _, _, id = strsplit("-", guid)
+    if kind ~= "GameObject" then return end
+    return tonumber(id)
+end
+
+function G.objectName(obj)
+    local o = ns.data and ns.data.objects and ns.data.objects[obj]
+    return o and o[1] or ("node " .. obj)
+end
+
+-- Tracking ---------------------------------------------------------------------------------------
+
+local slots, opened, seen, seenCount, last = {}, {}, {}, 0, nil
+
+local function inDungeon()
+    local inside, kind = ns.call(IsInInstance)
+    return inside and kind ~= "none"
+end
+
+local function record(obj)
+    local map, cx, cy = ns.whereAmI()
+    if not map then return end
+    ns.char.gather = ns.char.gather or {}
+    local key = obj .. ":" .. ns.spotKey(map, cx, cy)
+    local r = ns.char.gather[key]
+    if not r then
+        r = { obj = obj, map = map, cx = cx, cy = cy, nodes = 0, farm = 0, items = {} }
+        ns.char.gather[key] = r
+    end
+    r.t, r.plvl = time(), ns.stats().level
+    return r
+end
+
+-- countNode counts a node the first time it's looted, and returns its record.
+function G.countNode(guid, obj)
+    if seen[guid] ~= nil then return seen[guid] end
+    if seenCount > 5000 then seen, seenCount = {}, 0 end
+    seenCount = seenCount + 1
+    local r = not inDungeon() and record(obj)
+    seen[guid] = r or false
+    if not r then return false end
+    r.nodes = r.nodes + 1
+    local t = GetTime()
+    if last and last.map == r.map and t - last.t < 300 then
+        r.farm = r.farm + (t - last.t)
+    else
+        r.farm = r.farm + 30
+    end
+    last = { t = t, map = r.map }
+    ns.note("node")
+    return r
+end
+
+ns.on("LOOT_READY", function()
+    slots, opened = {}, {}
+    for slot = 1, ns.call(GetNumLootItems) or 0 do
+        local link = ns.call(GetLootSlotLink, slot)
+        local id = link and tonumber(link:match("item:(%d+)"))
+        local src = { ns.call(GetLootSourceInfo, slot) }
+        for i = 1, #src, 2 do
+            local obj = ns.objectOf(src[i])
+            if obj then
+                opened[src[i]] = obj
+                if id then slots[slot] = { id = id, guid = src[i], obj = obj, qty = math.max(1, tonumber(src[i + 1]) or 1) } end
+            end
+        end
+    end
+end)
+
+ns.on("LOOT_SLOT_CLEARED", function(slot)
+    local e = slots[slot]
+    if not e then return end
+    slots[slot] = nil
+    local r = G.countNode(e.guid, e.obj)
+    if r then r.items[e.id] = (r.items[e.id] or 0) + e.qty end
+end)
+
+ns.on("LOOT_CLOSED", function()
+    for guid, obj in pairs(opened) do G.countNode(guid, obj) end
+    slots, opened = {}, {}
+end)
+
+-- Ranking ----------------------------------------------------------------------------------------
+
+local function valueOf(r, price)
+    local v = 0
+    for id, q in pairs(r.items or {}) do v = v + q * price(id) end
+    return v
+end
+
+-- need says whether you have the skill a node needs: nil when you do, else what's missing and
+-- whether it's certain (you have the profession, too low) or not (couldn't find it).
+local function need(me, obj)
+    local o = ns.data and ns.data.objects and ns.data.objects[obj]
+    if not o or not o[2] then return end
+    local prof, skill = o[2], o[3] or 0
+    local have = me.profs and me.profs[prof]
+    if have and have >= skill then return end
+    -- Certain when you have the profession but too little skill. Not finding it at all may
+    -- just be the game's language naming it differently, so that's only a warning.
+    return ("needs %s %d"):format(prof, skill), have ~= nil
+end
+
+-- spots ranks gathering spots: rows like farm spots, with node names instead of mobs.
+function G.spots(db, char, me, price, opts)
+    opts = opts or {}
+    local spots = {}
+    local function spot(map, cx, cy)
+        local key = ns.spotKey(map, cx, cy)
+        local s = spots[key]
+        if not s then
+            s = { key = key, map = map, cx = cx, cy = cy, objs = {}, items = {}, you = { value = 0, farm = 0 }, players = {}, nodes = 0 }
+            spots[key] = s
+        end
+        return s
+    end
+    local function add(r, sender)
+        local s = spot(r.map, r.cx, r.cy)
+        s.objs[r.obj] = (s.objs[r.obj] or 0) + r.nodes
+        s.nodes = s.nodes + r.nodes
+        for id, q in pairs(r.items or {}) do s.items[id] = (s.items[id] or 0) + q end
+        local v = valueOf(r, price)
+        if sender then
+            local p = s.players[sender] or { value = 0, farm = 0 }
+            s.players[sender] = p
+            p.value, p.farm = p.value + v, p.farm + r.farm
+        else
+            s.you.value, s.you.farm = s.you.value + v, s.you.farm + r.farm
+        end
+    end
+    for _, r in pairs(char.gather or {}) do add(r) end
+    for sender, c in pairs(db.crowd) do
+        for _, r in pairs(c.gather or {}) do add(r, sender) end
+    end
+    -- Every node on the map, from the game database.
+    local data = ns.data
+    for _, n in ipairs(data and data.nodes or {}) do
+        local s = spot(n[1], n[2], n[3])
+        s.mx, s.my = n[4], n[5]
+        s.spawns = {}
+        local list = n[6]
+        for i = 1, #list, 3 do
+            s.spawns[#s.spawns + 1] = { obj = list[i], count = list[i + 1], respawn = list[i + 2] }
+            s.objs[list[i]] = s.objs[list[i]] or 0
+        end
+    end
+
+    local rows = {}
+    for _, s in pairs(spots) do
+        -- What a node there is worth: from what was gathered, else from the database's loot.
+        local perNode, items = {}, {}
+        if s.nodes >= 5 then
+            for id, q in pairs(s.items) do perNode[id] = q / s.nodes end
+        else
+            local total = 0
+            for obj in pairs(s.objs) do total = total + 1 end
+            for obj in pairs(s.objs) do
+                local o = data and data.objects and data.objects[obj]
+                local loot = o and o[4] or {}
+                for i = 1, #loot, 2 do
+                    perNode[loot[i]] = (perNode[loot[i]] or 0) + loot[i + 1] / 100 * G.PER_LOOT / total
+                end
+            end
+        end
+        local value = 0
+        for id, per in pairs(perNode) do value = value + per * price(id) end
+        local row = { key = s.key, map = s.map, cx = s.cx, cy = s.cy, x = s.mx, y = s.my, gather = true, mobs = {} }
+        -- Should make: nodes an hour times a node's worth.
+        local perHour = 3600 / G.SECONDS_PER_NODE
+        if s.spawns then
+            local cap = 0
+            for _, sp in ipairs(s.spawns) do cap = cap + sp.count * 3600 / math.max(60, sp.respawn) end
+            perHour = math.min(perHour, cap)
+        end
+        row.theory = value * perHour
+        if s.you.farm >= 120 then row.you, row.youTime = s.you.value / s.you.farm * 3600, s.you.farm end
+        local list, playersTime = {}, 0
+        for _, p in pairs(s.players) do
+            if p.farm >= 300 then
+                list[#list + 1] = p.value / p.farm * 3600
+                playersTime = playersTime + p.farm
+            end
+        end
+        row.players, row.playersN = C.median(list), #list
+        row.expected = C.estimate(row.theory, row.players, playersTime, row.you, row.youTime)
+        local names, objs = {}, {}
+        for obj in pairs(s.objs) do objs[#objs + 1] = obj end
+        table.sort(objs, function(a, b) return (s.objs[a] or 0) > (s.objs[b] or 0) or ((s.objs[a] or 0) == (s.objs[b] or 0) and a < b) end)
+        row.status = "ok"
+        for _, obj in ipairs(objs) do
+            names[#names + 1] = G.objectName(obj)
+            local why, certain = need(me, obj)
+            if why then
+                local st = certain and "no" or "risky"
+                if C.ORDER[st] > C.ORDER[row.status] then row.status, row.why = st, why end
+            end
+        end
+        row.names, row.title = names, names[1]
+        row.main = ns.rank.mainDrops(perNode, price, ns.prices.trend)
+        if row.expected and row.expected > 0 and (row.status ~= "no" or opts.showUnsafe) then rows[#rows + 1] = row end
+    end
+    table.sort(rows, function(a, b)
+        if a.expected ~= b.expected then return a.expected > b.expected end
+        return a.key < b.key
+    end)
+    return rows
+end
+
+-- Sharing: G|obj|map|cx|cy|nodes|farm|id:count,...  (as many items as fit)
+function G.encode(r)
+    local head = table.concat({ "G", r.obj, r.map, r.cx, r.cy, r.nodes, math.floor(r.farm + 0.5), "" }, "|")
+    local ids = {}
+    for id in pairs(r.items or {}) do ids[#ids + 1] = id end
+    table.sort(ids, function(a, b) return r.items[a] > r.items[b] end)
+    local parts = {}
+    for _, id in ipairs(ids) do
+        local part = id .. ":" .. math.floor(r.items[id] + 0.5)
+        if #head + #table.concat(parts, ",") + #part + 1 > 255 then break end
+        parts[#parts + 1] = part
+    end
+    return head .. table.concat(parts, ",")
+end
+
+function G.decode(c, f, now)
+    local r = { obj = tonumber(f[2]), map = tonumber(f[3]), cx = tonumber(f[4]), cy = tonumber(f[5]),
+        nodes = tonumber(f[6]), farm = tonumber(f[7]), items = {}, t = now or time() }
+    if not (r.obj and r.map and r.cx and r.cy and r.nodes and r.farm) then return false end
+    if r.obj < 1 or r.map < 1 or r.cx < 0 or r.cx >= ns.GRID or r.cy < 0 or r.cy >= ns.GRID then return false end
+    if r.nodes < 1 or r.nodes > 1e5 or r.farm < r.nodes * 3 or r.farm > 1e7 then return false end
+    for id, q in (f[8] or ""):gmatch("(%d+):(%d+)") do
+        id, q = tonumber(id), tonumber(q)
+        if q > r.nodes * 20 then return false end
+        r.items[id] = q
+    end
+    c.gather = c.gather or {}
+    local key = r.obj .. ":" .. ns.spotKey(r.map, r.cx, r.cy)
+    if not c.gather[key] then
+        c.gn = (c.gn or 0) + 1
+        if c.gn > 200 then return false end
+    end
+    c.gather[key] = r
+    return true
+end
+
+function G.outgoing(since)
+    local list = {}
+    for _, r in pairs(ns.char.gather or {}) do
+        if r.nodes > 0 and (r.t or 0) > since and (r.t or 0) > time() - 30 * 86400 then list[#list + 1] = r end
+    end
+    table.sort(list, function(a, b) return a.nodes > b.nodes end)
+    local lines = {}
+    for i = 1, math.min(#list, 30) do lines[#lines + 1] = G.encode(list[i]) end
+    return lines
+end
