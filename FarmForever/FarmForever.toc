@@ -10,6 +10,7 @@
 ## AddonCompartmentFunc: FarmForever_Toggle
 
 Core.lua
+Data.lua
 Check.lua
 Calc.lua
 Prices.lua

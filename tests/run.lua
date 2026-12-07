@@ -23,6 +23,8 @@ local function fresh()
     local W = require("wow")
     W.warrior()
     local ns = W.load("FarmForever")
+    -- Scenes play in an empty world; the game database has a test of its own.
+    ns.realData, ns.data = ns.data, nil
     W.advance(20) -- logging in: stats read, channel joined
     return W, ns
 end
@@ -997,6 +999,54 @@ test("spots players discover are added and announced; your own kills beat the gu
     local r = farmed(8)
     check(r.status == "risky" and r.why:match("you've killed 8"), "8 kills, no deaths: careful " .. tostring(r.why))
     check(farmed(25).status == "ok", "25 kills, no deaths: fine")
+end)
+
+test("the real game database loads and gives sensible spots", function()
+    local W, ns = fresh()
+    local D = ns.realData
+    ns.data = D
+    check(D and D.mobs and D.spots and D.items and D.objects and D.nodes, "all parts there")
+    local n = 0
+    for _ in pairs(D.mobs) do n = n + 1 end
+    check(n > 1000 and #D.spots > 1000 and #D.nodes > 1000, ("%d mobs, %d spots, %d node spots"):format(n, #D.spots, #D.nodes))
+    -- Every spot's mobs are in the mob list, with levels, and spawn and respawn figures that make sense.
+    local bad
+    for _, sp in ipairs(D.spots) do
+        local list = sp[6]
+        if not (sp[1] > 0 and sp[2] >= 0 and sp[2] < 10 and sp[3] >= 0 and sp[3] < 10 and #list % 3 == 0) then bad = bad or "spot" end
+        for i = 1, #list, 3 do
+            local m = D.mobs[list[i]]
+            if not m or not m[3] or list[i + 1] <= 0 or list[i + 2] <= 0 then bad = bad or ("mob " .. list[i]) end
+        end
+    end
+    check(not bad, "spots hang together: " .. tostring(bad))
+    -- Silk Cloth comes from the database's item list, with its vendor price.
+    check(ns.prices.itemInfo(4306) == "Silk Cloth", "item names from the database")
+    -- A level 30 warrior gets plenty of spots, all from mobs about their level, and quickly.
+    local s = ns.stats()
+    local t0 = os.clock()
+    local rows = ns.rank.spots(ns.db, ns.char, s, ns.price, {})
+    local took = os.clock() - t0
+    check(#rows > 50, "lots of spots for level 30: " .. #rows)
+    check(took < 1, "ranked in under a second: " .. took)
+    local fromData = 0
+    for _, r in ipairs(rows) do
+        if r.spawns then fromData = fromData + 1 end
+        for _, m in ipairs(r.mobs) do
+            if m.info.max > 35 or (m.w >= 1 and m.info.max < 18) then bad = bad or (m.name .. " " .. m.info.max) end
+        end
+        if r.cap and r.kph > r.cap + 0.001 then bad = bad or ("cap " .. r.key) end
+    end
+    check(not bad, "mobs about your level, kills within respawns: " .. tostring(bad))
+    check(fromData > 50, "most spots from the database: " .. fromData)
+    check(rows[1].theory > 0 and rows[1].main[1], "the best has a figure and main drops")
+    -- Gathering spots from every herb and ore node.
+    s.profs = { Herbalism = 150, Mining = 150 }
+    check(#ns.gather.spots(ns.db, ns.char, s, ns.price, {}) > 100, "gathering spots from the database")
+    -- /ff check reports it.
+    local found
+    for _, l in ipairs(ns.checkReport()) do if l.what:lower():match("data") then found = l end end
+    check(found and found.state ~= "bad", "check reports the database")
 end)
 
 test("settings from an older version gain new options", function()

@@ -18,5 +18,7 @@ jobs:
           leaks=$(for f in FarmForever/*.lua; do luac5.1 -l -p "$f" | grep -o 'SETGLOBAL.*; .*' | awk '{print $NF}'; done | sort -u |
             grep -vxE 'FarmForeverDB|FarmForever_Toggle|SLASH_FARMFOREVER[0-9]' || true)
           if [ -n "$leaks" ]; then echo "Globals set by mistake: $leaks"; exit 1; fi
+      - name: Check the game database
+        run: lua5.1 tools/check_data.lua
       - name: Play scenes through the addon
         run: lua5.1 tests/run.lua

@@ -15,9 +15,10 @@ For every farm spot it shows an estimate, and the three numbers it's made from:
 | **Players like you** | What other FarmForever players of about your level and gear made there (the middle figure of them). |
 | **For you** | *safe*, *risky* or *can't*, judged against your character (below). Hover a spot for the reason. |
 
-You don't have to kill or loot anything to get an estimate. Spots come from three places:
+You don't have to kill or loot anything to get an estimate. Spots come from four places:
+- **The game database:** every mob spawn in the world, with each mob's loot table, coin, health and respawn time. Every spot about your level gets a figure before anyone has farmed it: what a kill is worth from its loot table at your auction house prices, how much walking the number of mobs there means, and no more kills an hour than they respawn.
 - **Mobs you see:** their nameplates as you pass by, and mobs you hover over or target.
-- **Other players:** their sightings and farming are shared, so spots you've never been to are listed too.
+- **Other players:** their sightings and farming are shared, so spots you've never been to are listed too. A spot other players discovered is marked **found**, and FarmForever tells you in chat when one beats the best of the rest (at most once an hour; switch it off in Settings).
 - **Popular farms from guides:** about 35 well-known open-world farms (elementals, cloth camps, skinning routes) for levels 5 to 60, marked *Guide* in blue. Guides say these come from the original game and aren't all confirmed in WoW: Forever, so real numbers replace them as soon as anyone sees or farms the mobs there.
 
 The list is always ranked at your auction house prices. When a spot's main drop gets cheaper, the spot drops down the list. It's marked **over-farmed** when that drop's price has fallen 15% or more in a week, or half as much again is for sale. A spot is marked **busy** when other FarmForever players have farmed there in the last 3 hours, and its estimate is lowered, since there are fewer mobs to go round.
@@ -28,6 +29,8 @@ A spot is *safe* when its mobs are at most 1 level above you, aren't elites you 
 - the mobs would take more health than you have
 - the mobs take over a minute to kill
 - players like you keep dying there
+
+What you really do counts for more than these rules: mobs you keep killing without dying are *risky* after 5 kills and *safe* after 20, elite or not.
 
 A spot is marked *risky* instead of hidden when the mobs are 2 levels above you, a kill costs most of your health, or players like you sometimes die there.
 
@@ -41,7 +44,9 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
 
 ## Using it
 
-- `/ff` opens the window, which has **Farm spots** and **Dungeons** tabs.
+- `/ff` opens the window, which has **Farm spots**, **Gathering**, **Dungeons** and **History** tabs.
+  - **Gathering** ranks herb and ore spots the same way, from what you and others gathered and every node in the game database, and marks the ones that need more skill than you have.
+  - **History** lists your past sessions: where, how long, how many kills and what you made an hour.
   - Hover a spot to see each mob's kill time and value per kill, and its best drops.
   - Click a spot to route there. With [Polestar](https://www.curseforge.com/wow/addons/polestar) installed, its arrow takes you around the terrain, by flight path and boat when that's quicker, and lets go when you arrive. Otherwise [TomTom](https://www.curseforge.com/wow/addons/tomtom)'s arrow points the way. Either way the spot gets a pin on your map.
   - With Polestar, the **Trip** column says how long it takes to get there from where you are, and the list counts it: a spot a little richer but 40 minutes away doesn't beat a good one next door.
@@ -53,13 +58,18 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
   - your kill speed compared with what it should be
   - the estimate for the spot you're at, and how you're doing against it
   - a better spot nearby, if there is one
+  - the mats that drop where you're farming: how many you've looted (or the chance a kill, for those you haven't), what each sells for, and how its price moved this week. Grey vendor trash is added up on one line.
 
   Right-click the overlay for options.
+- **The minimap button** opens the window; right-click it for settings, drag it to move it.
 - **Settings:** Esc > Options > AddOns > FarmForever, or `/ff settings`. They cover the overlay's size and background, auction house reading, vendor-only prices, the time you spend per kill looting and walking, sharing, and forgetting data.
 - **More commands:**
   - `/ff overlay` shows or hides the overlay.
   - `/ff go` routes you to the best spot for you right now.
   - `/ff new` starts a new session.
+  - `/ff export` gives you your data as a code to paste to friends (on Discord, say), and `/ff import` adds a friend's code. Handy when the hidden channel doesn't work for you.
+  - `/ff check` shows whether everything is working: stats, nameplates, kills, the auction house, sharing and the game database. Copy it into a bug report if something's off.
+  - `/ff minimap` shows or hides the minimap button.
   - `/ff help` lists the commands.
 
 ## How it works
@@ -74,7 +84,11 @@ It compares that with the mob's health (from targeting it), its level and whethe
 
 **Finding spots.** Whenever a mob's nameplate shows up, or you hover over or target a mob, out of combat, FarmForever notes the mob's level, health and kind, and the spot you're at. Each map is split into a 10 by 10 grid of spots. Enemy nameplates need to be switched on (press V) for this to work as you ride around.
 
-Until someone loots a mob, its value per kill is a guess from its level. The tooltip says when that's the case.
+Until someone loots a mob, its value per kill comes from the game database's loot table, or a guess from its level when it isn't in the database. The loot table counts as 20 kills, so real loot takes over as kills add up. The tooltip says where each figure comes from.
+
+**Mob density and respawns.** A spot is a tenth of the map each way. The looting and walking time per kill (12 seconds unless you change it) is for a spot with 8 spawns; with more mobs you walk less, with fewer you walk more (from half to two and a half times as long). And you can't kill mobs faster than they come back: with 2 mobs respawning every 5 minutes, you get at most 24 kills an hour however fast you are. The tooltip shows the spawns, respawn time and both kill rates.
+
+**Learning your real kill speed.** How fast you really kill (time in combat a kill) is compared with how fast your stats say you should, and the stats figure is corrected by it. With few kills of your own, players of your class, spec and level count instead.
 
 **Guide spots** are worked out the same way as the others: how fast you should kill their mobs, and what they drop at your prices. The drop rates are rough typical ones until someone loots there. Skinning farms are ruled out if you don't have Skinning. A spot's place on the map is rough when the guides didn't give coordinates, and its tooltip says so.
 
@@ -93,7 +107,11 @@ Coin and items looted are recorded per mob and per spot, and the same goes for w
 
 **Prices.** FarmForever reads the auction house itself. When you open the auction house, it asks the game for the list of every auction and reads it in the background. The game allows that about once every 15 minutes. If TradeSkillMaster or Auctionator already asked, the game hands their list to FarmForever too, so nothing is scanned twice. It takes a fair price from the cheapest 15% of what's listed, so one silly cheap listing doesn't set the price.
 
-If several sources have a price, the newest one wins: your own scan, prices other players shared, or TradeSkillMaster or Auctionator when installed. Nothing counts for less than a vendor pays for it.
+If several sources have a price, the newest one wins: your own scan, prices other players shared, or TradeSkillMaster or Auctionator when installed. Then:
+- the auction house's 5% cut comes off
+- items with only a few for sale count for less, since they sell slowly
+- items that bind when picked up count at the vendor price, and quest items at nothing
+- nothing counts for less than a vendor pays for it
 
 **Sharing.** Each player's copy of the addon shares, over a hidden chat channel (and your guild):
 - per mob and spot: kills, kill and farming time, coin and drops, plus deaths, along with the player's level, item level and class
@@ -126,6 +144,10 @@ lua5.1 tests/run.lua
 - reading the auction house
 - ranking spots by level, gear and safety
 - the window, the overlay and the settings
+- the game database: loot tables, mob density, respawns and auction prices
+- what drops here, on the overlay
+- spots players discover, and the chat announcement
+- learning kill speed, gathering, history, share codes and the minimap button
 
 ## License
 
