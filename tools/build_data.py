@@ -1146,9 +1146,9 @@ def extract(db, src):
             a = per.setdefault(npc, [0.0, 0.0])
             a[0] += w
             a[1] += w * resp
-        mobs_here = sorted(per.items(), key=lambda kv: (-kv[1][0], kv[0]))
+        mobs_here = sorted(per.items(), key=lambda kv: (-steady(kv[1][0]), kv[0]))
         spots.append((ui, cx, cy, mx, my, [(n, a[0], a[1] / a[0]) for n, a in mobs_here
-                                           if round(a[0], 2) > 0]))
+                                           if round(steady(a[0]), 2) > 0]))
         used_mobs.update(t[0] for t in spots[-1][5])
     log("spots:", len(spots), "mobs in spots:", len(used_mobs))
 
@@ -1194,8 +1194,8 @@ def extract(db, src):
             if is_quest_item(item):
                 continue
             agg[item] = agg.get(item, 0.0) + chance
-        for item, chance in sorted(agg.items(), key=lambda kv: (-kv[1], kv[0])):
-            if chance >= MIN_CHANCE:
+        for item, chance in sorted(agg.items(), key=lambda kv: (-steady(kv[1]), kv[0])):
+            if steady(chance) >= MIN_CHANCE:
                 lst.append((item, min(chance, 100.0)))
                 used_items.add(item)
         return lst, v
@@ -1297,7 +1297,7 @@ def extract(db, src):
                     continue
                 agg[item] = agg.get(item, 0.0) + mult * chance
         walk(gl, int(lootid), 1.0)
-        lst = [(i, min(c, 100.0)) for i, c in sorted(agg.items(), key=lambda kv: (-kv[1], kv[0])) if c >= MIN_CHANCE]
+        lst = [(i, min(c, 100.0)) for i, c in sorted(agg.items(), key=lambda kv: (-steady(kv[1]), kv[0])) if steady(c) >= MIN_CHANCE]
         objects[e] = [name, prof, skill, lst]
     event_g = {int(g) for g, ev in db.query("SELECT guid, event FROM game_event_gameobject") if int(ev) > 0}
     by_obj = collections.defaultdict(list)       # object -> [(ui, x, y, weight, respawn)]
@@ -1375,8 +1375,8 @@ def extract(db, src):
             a = per.setdefault(oid, [0.0, 0.0])
             a[0] += w
             a[1] += w * resp
-        lst = [(o, a[0], a[1] / a[0]) for o, a in sorted(per.items(), key=lambda kv: (-kv[1][0], kv[0]))
-               if round(a[0], 3) > 0]
+        lst = [(o, a[0], a[1] / a[0]) for o, a in sorted(per.items(), key=lambda kv: (-steady(kv[1][0]), kv[0]))
+               if round(steady(a[0]), 3) > 0]
         if lst:
             nodes.append((ui, cx, cy, mx, my, lst))
         used_objects.update(t[0] for t in lst)
@@ -1406,10 +1406,16 @@ def lstr(s):
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
 
 
+def steady(x):
+    """Drops float noise from sums whose order follows the database's row order, so a value
+    on a rounding boundary (0.1225) rounds the same way in every build of the same sources."""
+    return round(x, 9)
+
+
 def num(x, places=2):
     if isinstance(x, int):
         return str(x)
-    r = round(x, places)
+    r = round(steady(x), places)
     if r == int(r):
         return str(int(r))
     return ("%.*f" % (places, r)).rstrip("0").rstrip(".")
