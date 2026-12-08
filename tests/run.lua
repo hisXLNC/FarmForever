@@ -2196,5 +2196,27 @@ test("the window opens at the first click", function()
     check(not FarmForeverFrame:IsShown(), "closed after two")
 end)
 
+test("settings can be searched", function()
+    local _, ns = fresh()
+    SlashCmdList.FARMFOREVER("settings")
+    local function has(list, section, label)
+        for _, e in ipairs(list) do
+            if e.section == section and e.label == label then return true end
+        end
+        return false
+    end
+    local list = ns.searchSettings("lock")
+    check(has(list, "Overlay", "Lock in place"), "by a setting's name")
+    check(list[1].label == "Lock in place", "names that match come first: " .. tostring(list[1].label))
+    check(has(ns.searchSettings("vendors"), "Prices", "Count vendor prices only"), "by what it does")
+    check(has(ns.searchSettings("FONT"), "Look", "Font") and has(ns.searchSettings("text size"), "Look", "Text size"), "whatever the case, and with several words")
+    check(has(ns.searchSettings("bag"), "Overlay", "Bag space") and has(ns.searchSettings("bag"), "Alerts", "Warn when my bags are nearly full"),
+        "in every section, the overlay's rows too")
+    check(has(ns.searchSettings("overlay size"), "Overlay", "Size"), "a section's name counts")
+    check(#ns.searchSettings("zzzz") == 0, "nothing for nonsense")
+    ns.db.settings.settingsTab = "Prices"
+    check(#ns.searchSettings("") == 0 and ns.db.settings.settingsTab == "Prices", "an empty search goes back to where you were")
+end)
+
 print(("%d checks passed, %d failed"):format(passed, failures))
 os.exit(failures == 0 and 0 or 1)

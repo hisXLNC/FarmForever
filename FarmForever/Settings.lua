@@ -6,6 +6,14 @@ local _, ns = ...
 local panel, category, standalone
 local refreshers = {}
 
+-- What the search looks through: every setting's name and help line, and the section it's in.
+local index, building = {}, nil
+local function listed(label, help)
+    if building and type(label) == "string" and #label >= 3 then
+        index[#index + 1] = { section = building, label = label, help = help or "" }
+    end
+end
+
 local function heading(parent, text, y)
     local fs = parent:CreateFontString(nil, "OVERLAY", ns.skin.font("large"))
     fs:SetPoint("TOPLEFT", 16, y)
@@ -14,6 +22,7 @@ local function heading(parent, text, y)
     line:SetColorTexture(1, 0.82, 0, 0.25)
     line:SetSize(450, 1)
     line:SetPoint("TOPLEFT", 16, y - 22)
+    listed(text)
     return y - 32
 end
 
@@ -35,6 +44,7 @@ local function checkbox(parent, y, label, help, key, onChange)
     text:SetPoint("LEFT", cb, "RIGHT", 4, 1)
     text:SetText(label)
     note(parent, help, 52, y - 22)
+    listed(label, help)
     cb:SetScript("OnClick", function(self)
         local on = self:GetChecked() and true or false
         if onChange then onChange(on) else ns.db.settings[key] = on end
@@ -85,6 +95,7 @@ local function slider(parent, y, label, help, key, min, max, step, show, onChang
         paint(v)
     end)
     note(parent, help, 40, y - 20)
+    listed(label, help)
     refreshers[#refreshers + 1] = function()
         s:SetValue(ns.db.settings[key])
         paint(ns.db.settings[key])
@@ -98,6 +109,7 @@ local function button(parent, x, y, label, width, onClick)
     b:SetPoint("TOPLEFT", x, y)
     b:SetText(label)
     b:SetScript("OnClick", onClick)
+    listed(label)
     return b
 end
 
@@ -132,10 +144,12 @@ local function build()
 
     -- Sections down the left; one shows at a time.
     local sections, nav = {}, {}
+    local results
     local function show(name)
         if not sections[name] then name = "Look" end
         ns.db.settings.settingsTab = name
         for n, f in pairs(sections) do f:SetShown(n == name) end
+        if results then results:Hide() end
         for _, b in ipairs(nav) do
             ns.skin.active(b, b.name == name)
         end
@@ -148,6 +162,7 @@ local function build()
         f:SetSize(480, 620)
         f:Hide()
         sections[name] = f
+        building = name
         local b = ns.skin.button(body)
         b:SetSize(108, 24)
         b:SetPoint("TOPLEFT", 12, -70 - #nav * 28)
@@ -168,6 +183,7 @@ local function build()
         local text = cb:CreateFontString(nil, "OVERLAY", ns.skin.font("small"))
         text:SetPoint("LEFT", cb, "RIGHT", 2, 0)
         text:SetText(label)
+        listed(label, "Overlay rows")
         cb:SetScript("OnClick", function(self)
             ns.db.settings[key] = self:GetChecked() and true or false
             if onChange then onChange() end
@@ -194,6 +210,7 @@ local function build()
     local faceLabel = f:CreateFontString(nil, "OVERLAY", ns.skin.font("normal"))
     faceLabel:SetPoint("TOPLEFT", 24, y)
     faceLabel:SetText("Font")
+    listed("Font", "The typeface FarmForever's text is in.")
     local faceName = f:CreateFontString(nil, "OVERLAY", ns.skin.font("gold"))
     faceName:SetPoint("TOPLEFT", 268, y)
     faceName:SetWidth(144)
@@ -374,7 +391,117 @@ local function build()
     note(f, "Each asks you to confirm first.", 24, y - 30)
     f.tall = -y + 60
 
+    building = nil
+
+    -- Search: type part of a setting's name or of what it does; the settings that match are
+    -- listed with their section, and a click goes there.
+    local MAX = 12
+    results = CreateFrame("Frame", nil, body)
+    results:SetPoint("TOPLEFT", 124, -66)
+    results:SetSize(480, 620)
+    results:Hide()
+    results.title = results:CreateFontString(nil, "OVERLAY", ns.skin.font("large"))
+    results.title:SetPoint("TOPLEFT", 16, -2)
+    results.rows = {}
+    local box
+    for i = 1, MAX do
+        local r = CreateFrame("Button", nil, results)
+        r:SetSize(452, 38)
+        r:SetPoint("TOPLEFT", 12, -34 - (i - 1) * 40)
+        local hl = r:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints()
+        hl:SetColorTexture(1, 1, 1, 0.08)
+        r.name = r:CreateFontString(nil, "OVERLAY", ns.skin.font("normal"))
+        r.name:SetPoint("TOPLEFT", 6, -4)
+        r.name:SetWidth(440)
+        r.name:SetJustifyH("LEFT")
+        r.name:SetWordWrap(false)
+        r.help = r:CreateFontString(nil, "OVERLAY", ns.skin.font("dim"))
+        r.help:SetPoint("TOPLEFT", 6, -20)
+        r.help:SetWidth(440)
+        r.help:SetJustifyH("LEFT")
+        r.help:SetWordWrap(false)
+        r:SetScript("OnClick", function(self)
+            if box then
+                box:SetText("")
+                box:ClearFocus()
+            end
+            show(self.section)
+        end)
+        r:Hide()
+        results.rows[i] = r
+    end
+
+    -- findSettings lists what matches: every word typed has to be in the name, the help or
+    -- the section. Names that match come before ones that only match in the help.
+    local function findSettings(text)
+        local words = {}
+        for w in tostring(text or ""):lower():gmatch("%S+") do words[#words + 1] = w end
+        local found = {}
+        if #words == 0 then return found end
+        for i, e in ipairs(index) do
+            local name, all = e.label:lower(), (e.label .. " " .. e.help .. " " .. e.section):lower()
+            local hit, inName = true, true
+            for _, w in ipairs(words) do
+                if not all:find(w, 1, true) then hit = false break end
+                if not name:find(w, 1, true) then inName = false end
+            end
+            if hit then found[#found + 1] = { e = e, rank = inName and 0 or 1, i = i } end
+        end
+        table.sort(found, function(a, b)
+            if a.rank ~= b.rank then return a.rank < b.rank end
+            return a.i < b.i
+        end)
+        local list = {}
+        for i, f in ipairs(found) do list[i] = f.e end
+        return list
+    end
+    function ns.searchSettings(text)
+        local list = findSettings(text)
+        if not tostring(text or ""):find("%S") then
+            show(ns.db.settings.settingsTab or "Look")
+            return list
+        end
+        for _, f in pairs(sections) do f:Hide() end
+        for _, b in ipairs(nav) do ns.skin.active(b, false) end
+        results.title:SetText(#list == 0 and "No setting matches" or (#list == 1 and "1 setting" or (#list .. " settings")))
+        for i, r in ipairs(results.rows) do
+            local e = list[i]
+            if e then
+                r.section = e.section
+                r.name:SetText("|cffffd100" .. e.section .. "|r  " .. e.label)
+                r.help:SetText(e.help)
+                r:Show()
+            else
+                r:Hide()
+            end
+        end
+        results:Show()
+        if body ~= panel then body:SetHeight(math.max(300, 110 + math.min(#list, MAX) * 40 + 90)) end
+        return list
+    end
+    box = ns.skin.edit(body)
+    box:SetSize(150, 20)
+    box:SetPoint("TOPLEFT", 440, -16)
+    box:SetAutoFocus(false)
+    box:SetMaxLetters(40)
+    local hint = box:CreateFontString(nil, "OVERLAY", ns.skin.font("dim"))
+    hint:SetPoint("LEFT", 2, 0)
+    hint:SetText("Search settings")
+    box:SetScript("OnTextChanged", function(self)
+        local text = self:GetText() or ""
+        hint:SetShown(text == "")
+        ns.searchSettings(text)
+    end)
+    box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+    box:SetScript("OnEscapePressed", function(self)
+        self:SetText("")
+        self:ClearFocus()
+    end)
+    panel.searchBox = box
+
     panel:SetScript("OnShow", function()
+        if box:GetText() ~= "" then box:SetText("") end
         show(ns.db.settings.settingsTab or "Look")
         for _, r in ipairs(refreshers) do r() end
     end)
