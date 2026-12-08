@@ -215,6 +215,9 @@ end
 function R.spots(db, char, me, price, opts)
     opts = opts or {}
     local level = me.level or 1
+    -- Elites count only with the "Include elite mobs" setting (or when the caller says).
+    local elites = opts.elites
+    if elites == nil then elites = ns.db and ns.db.settings and ns.db.settings.elites or false end
     local drops, spots = {}, {}
     local guideAt = R.guideSpots(opts.guide or ns.GUIDE)
 
@@ -336,10 +339,10 @@ function R.spots(db, char, me, price, opts)
                 local valuePerKill = (d.value + prior * priorKills) / (d.kills + priorKills)
                 local th = C.theory(me, info, math.max(mlvl, 1), valuePerKill, overhead)
                 local deathsPerKill = m.simKills >= 20 and m.deaths / m.simKills or nil
-                local status, why = C.safety(me, info, mlvl, th, deathsPerKill, m.deaths)
+                local status, why = C.safety(me, info, mlvl, th, deathsPerKill, m.deaths, elites)
                 -- What you've really done outweighs the guesswork: mobs you keep killing at
                 -- about your level without dying are ones you can farm, elite or not.
-                if status ~= "ok" and why ~= "a boss" and m.ownKills >= 5 and m.ownDeaths == 0 then
+                if status ~= "ok" and why ~= "a boss" and why ~= C.ELITES_OFF and m.ownKills >= 5 and m.ownDeaths == 0 then
                     if m.ownKills >= 20 then
                         status, why = "ok", nil
                     else
@@ -415,7 +418,7 @@ function R.spots(db, char, me, price, opts)
             local info = { name = g.mobs, min = g.min, max = g.max, cls = g.cls or "normal", hp = {} }
             local perKill = R.guideValue(g, mlvl, price)
             local th = C.theory(me, info, mlvl, perKill, opts.overhead)
-            local status, why = C.safety(me, info, mlvl, th)
+            local status, why = C.safety(me, info, mlvl, th, nil, nil, elites)
             -- A skinning farm is no farm without Skinning (when the game said what you know).
             if g.needs and me.profs and not me.profs[g.needs] and status ~= "no" then status, why = "no", "needs " .. g.needs end
             local map, cx, cy = key:match("^(%d+):(%d+):(%d+)$")

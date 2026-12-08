@@ -23,12 +23,17 @@ local function sessionValue(s)
 end
 
 -- gainedToday adds up the finished sessions that started today, and the one going on now.
+local doneToday = {} -- the finished sessions' part, kept until the day or the history changes
 local function gainedToday(s)
-    local today, total = date("%Y%m%d", time()), s and sessionValue(s) or 0
-    for _, h in ipairs(ns.char.history or {}) do
-        if h.start and date("%Y%m%d", h.start) == today then total = total + (h.value or 0) end
+    local today, history = date("%Y%m%d", time()), ns.char.history or {}
+    if doneToday.day ~= today or doneToday.n ~= #history or doneToday.last ~= history[#history] then
+        local total = 0
+        for _, h in ipairs(history) do
+            if h.start and date("%Y%m%d", h.start) == today then total = total + (h.value or 0) end
+        end
+        doneToday = { day = today, n = #history, last = history[#history], total = total }
     end
-    return total
+    return doneToday.total + (s and sessionValue(s) or 0)
 end
 
 local function duration(sec)
@@ -40,7 +45,7 @@ end
 -- ranked refreshes the spot list now and then; it's too much work to do every second.
 local function ranked()
     if not rankCache or time() - rankedAt > 60 then
-        local opts = { overhead = ns.db.settings.overhead, showUnsafe = true }
+        local opts = { overhead = ns.db.settings.overhead, showUnsafe = true, trip = ns.route and ns.route.known }
         rankCache, rankedAt = ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, opts), time()
     end
     return rankCache

@@ -79,6 +79,29 @@ function S.encodeRun(a, class)
     return out
 end
 
+-- room makes space for one more entry in a player's list once it holds cap of them, by
+-- dropping the oldest, so someone who has shared a lot is still heard.
+local function room(list, cap)
+    local n, oldest, oldestT = 0, nil, nil
+    for k, v in pairs(list) do
+        n = n + 1
+        local t = type(v) == "table" and (v.t or 0) or v
+        if not oldestT or t < oldestT then oldest, oldestT = k, t end
+    end
+    if n >= cap and oldest ~= nil then list[oldest] = nil end
+end
+S.room = room
+
+-- sane says whether every number in a message is a real one: "nan" and "inf" read as numbers
+-- too, pass every range check, and would break the list for good once stored.
+local function sane(f)
+    for i = 2, #f do
+        local n = tonumber(f[i])
+        if n and (n ~= n or n == math.huge or n == -math.huge) then return false end
+    end
+    return true
+end
+
 local function crowdOf(sender, now)
     local c = ns.db.crowd[sender]
     if not c then
@@ -112,6 +135,7 @@ function S.decode(sender, text, now)
     if type(text) ~= "string" or type(sender) ~= "string" then return false end
     local f = { strsplit("|", text) }
     local kind = f[1]
+    if not sane(f) then return false end
     if kind == "M" and #f >= 18 then
         local r = { npc = int(f[2]), plvl = int(f[3]), ilvl = int(f[4]), map = int(f[6]), cx = int(f[7]),
             cy = int(f[8]), kills = int(f[9]), combat = int(f[10]), farm = int(f[11]), coin = int(f[12]),
@@ -120,19 +144,16 @@ function S.decode(sender, text, now)
         local name = table.concat({ unpack(f, 18) }, "")
         if r.npc < 1 or r.npc > 1e7 or r.plvl < 1 or r.plvl > 100 or r.map < 1 or r.map > 1e5 then return false end
         if r.cx < 0 or r.cx >= ns.GRID or r.cy < 0 or r.cy >= ns.GRID then return false end
-        if r.kills < 0 or r.kills > 1e5 or r.farm < 0 or r.farm > 1e7 or r.combat < 0 or r.combat > r.farm + 60 then return false end
+        if r.kills < 1 or r.kills > 1e5 or r.farm < 0 or r.farm > 1e7 or r.combat < 0 or r.combat > r.farm + 60 then return false end
         if r.deaths < 0 or r.deaths > r.kills + 50 then return false end
-        if r.kills > 0 and r.coin / r.kills > 100000 then return false end -- no ordinary mob drops 10 gold of coin
-        if r.kills > 0 and r.farm / r.kills < 3 then return false end      -- nobody kills a mob every 3 seconds
+        if r.coin < 0 or r.coin / r.kills > 100000 then return false end -- no ordinary mob drops 10 gold of coin
+        if r.farm / r.kills < 3 then return false end                    -- nobody kills a mob every 3 seconds
         if class ~= "" and not CLASSES[class] then return false end
         local c = crowdOf(sender, now)
         c.class = class ~= "" and class or c.class
         local key = ns.recKey(r.npc, r.plvl, r.map, r.cx, r.cy)
         local prev = c.recs[key]
-        if not prev then
-            c.n = (c.n or 0) + 1
-            if c.n > 300 then return false end
-        end
+        if not prev then room(c.recs, 300) end
         r.t = now or time()
         -- When they were last seen farming there: their kills went up since we last heard.
         if prev and r.kills > prev.kills then r.active = r.t else r.active = prev and prev.active end
@@ -151,10 +172,7 @@ function S.decode(sender, text, now)
         local c = crowdOf(sender, now)
         c.seen = c.seen or {}
         local key = npc .. ":" .. ns.spotKey(map, cx, cy)
-        if not c.seen[key] then
-            c.sightings = (c.sightings or 0) + 1
-            if c.sightings > 300 then return false end
-        end
+        if not c.seen[key] then room(c.seen, 300) end
         c.seen[key] = now or time()
         heardMob(npc, map, cx, cy, mmin, mmax, cls, hp, name, now)
         return true
@@ -174,7 +192,7 @@ function S.decode(sender, text, now)
         if a.iid < 1 or a.plvl < 1 or a.plvl > 100 or a.runs < 1 or a.runs > 5000 then return false end
         if a.sec < a.runs * 180 or a.sec > a.runs * 4 * 3600 then return false end
         if a.size ~= 1 and a.size ~= 5 and a.size ~= 10 then return false end
-        if a.coin / a.runs > 5000000 then return false end
+        if a.coin < 0 or a.coin / a.runs > 5000000 or a.kills < 0 then return false end
         local c = crowdOf(sender, now)
         a.t = now or time()
         c.runs[a.iid .. ":" .. a.plvl .. ":" .. a.size] = a
@@ -210,7 +228,7 @@ function S.decode(sender, text, now)
                 if n > 5 then list[oldest] = nil end
             end
         end
-        P.forget()
+        if P.forgetItems then P.forgetItems(f[4]) else P.forget() end
         return true
     elseif kind == "G" and #f >= 7 then
         return ns.gather.decode(crowdOf(sender, now), f, now)
@@ -294,13 +312,35 @@ local function send(line)
         -- The game answers true or 0 when a message went out.
         if ok and (result == nil or result == true or result == 0) then
             ns.note("sent")
-        else
-            ns.note("sendFailed", tostring(ok and result or "error"))
+            return true
         end
+        ns.note("sendFailed", tostring(ok and result or "error"))
+        return false
     end
-    if id then tell("CHANNEL", id) end
-    if ns.call(IsInGuild) then tell("GUILD") end
+    -- Returns whether it went out everywhere it was sent, and how many messages that took.
+    local fine, n = true, 0
+    if id then fine, n = tell("CHANNEL", id) and fine, n + 1 end
+    if ns.call(IsInGuild) then fine, n = tell("GUILD") and fine, n + 1 end
+    return fine, n
 end
+
+-- sendNext sends the next line waiting. A line the game refused (it limits how fast addons
+-- talk) is tried twice more before it's given up on, and a line that went to both the channel
+-- and the guild takes two turns, to stay under that limit.
+local tries, rest = 0, false
+function S.sendNext()
+    if rest then rest = false return end
+    if #queue == 0 or not canSend() then return end
+    local fine, n = send(queue[1])
+    if fine or tries >= 2 then
+        table.remove(queue, 1)
+        tries = 0
+    else
+        tries = tries + 1
+    end
+    rest = n > 1
+end
+function S.queued() return #queue end
 
 -- What to send: your most farmed records from the last 30 days, and your dungeon runs.
 -- With onlyNew, just what changed since you last shared.
@@ -373,16 +413,20 @@ end
 
 function S.start()
     ns.call(C_ChatInfo.RegisterAddonMessagePrefix, ns.PREFIX)
-    C_Timer.After(15, function() -- after the game's own channels, so their numbers stay the same
-        if ns.db.settings.share then
-            ns.call(JoinTemporaryChannel, ns.CHANNEL)
-            hideChannel()
-            queue[#queue + 1] = "H|" .. ns.VERSION
+    -- Joined after the game's own channels (General, Trade), so their numbers stay the same:
+    -- on a slow login those can take a while, so wait for them, a minute at most.
+    local function join(attempt)
+        if not ns.db.settings.share then return end
+        if attempt < 4 and GetChannelList and ns.call(GetChannelList) == nil then
+            C_Timer.After(15, function() join(attempt + 1) end)
+            return
         end
-    end)
-    C_Timer.NewTicker(1.2, function()
-        if #queue > 0 and canSend() then send(table.remove(queue, 1)) end
-    end)
+        ns.call(JoinTemporaryChannel, ns.CHANNEL)
+        hideChannel()
+        queue[#queue + 1] = "H|" .. ns.VERSION
+    end
+    C_Timer.After(15, function() join(1) end)
+    C_Timer.NewTicker(1.2, S.sendNext)
     C_Timer.NewTicker(300, function() shareNow(true) end)
 end
 

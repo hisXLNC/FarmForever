@@ -280,12 +280,22 @@ local function countKill(guid, npc)
     end
     -- Farming time: time since the last kill at this spot, or this fight and a little more
     -- for the first kill after a break.
-    if lastKill and lastKill.spot == spot and t - lastKill.t < 180 then
-        r.farm = r.farm + (t - lastKill.t)
+    -- Corpses looted in one go (area loot) share that time evenly, like the fight.
+    if lastKill and lastKill.spot == spot and t - lastKill.t < 1 and lastKill.recs then
+        local n = #lastKill.recs
+        for _, other in ipairs(lastKill.recs) do other.farm = other.farm - lastKill.gap / n end
+        table.insert(lastKill.recs, r)
+        for _, other in ipairs(lastKill.recs) do other.farm = other.farm + lastKill.gap / (n + 1) end
     else
-        r.farm = r.farm + (lastCombat and lastCombat.dur or 10) + 10
+        local gap
+        if lastKill and lastKill.spot == spot and t - lastKill.t < 180 then
+            gap = t - lastKill.t
+        else
+            gap = (lastCombat and lastCombat.dur or 10) + 10
+        end
+        r.farm = r.farm + gap
+        lastKill = { t = t, spot = spot, gap = gap, recs = { r } }
     end
-    lastKill = { t = t, spot = spot }
     return r
 end
 
@@ -404,6 +414,8 @@ local function checkInstance()
         ns.run.size = math.max(ns.run.size or 1, ns.call(GetNumGroupMembers) or 1)
     elseif ns.run then
         endRun()
+    else
+        ns.char.activeRun = nil -- a run you were cut off from, and came back outside of
     end
 end
 

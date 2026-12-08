@@ -41,6 +41,13 @@ local function imaginedNote()
 end
 
 -- setViewLevel shows farming for another level (nil goes back to your own).
+-- setElites switches elite mobs in or out of every list.
+function ns.setElites(on)
+    ns.db.settings.elites = on and true or false
+    if ns.overlayRefresh then ns.overlayRefresh() end
+    ns.refresh()
+end
+
 function ns.setViewLevel(level)
     local mine = ns.stats().level
     if level then level = math.max(1, math.min(maxLevel(), math.floor(level))) end
@@ -58,7 +65,7 @@ local SPOT_COLS = {
     { key = "theory", title = "By your stats", titleAt = "By stats at %d", w = 95, sort = true, tip = "Worked out from your character alone: how fast your level, gear and spec should kill these mobs, how much resting that needs, the time to loot and walk to the next one, and what they drop at today's prices. Never changes because of what anyone actually made." },
     { key = "you", title = "You made", w = 80, sort = true, tip = "What you actually made an hour here, at about your current level." },
     { key = "players", title = "Players like you", w = 110, sort = true, tip = "What players of about your level and gear made an hour here (the middle of them)." },
-    { key = "status", title = "For you", titleAt = "At level %d", w = 120, tip = "Whether you can farm here, judged against your character (or, when you pick another level, against you imagined at it):\n\n|cff55dd55safe|r: the mobs are at most 1 level above you, not elites you can't handle, die in under a minute, and cost you less than 60% of your health each.\n|cffffaa33risky|r: 2 levels above you, or each kill costs most of your health, or players like you sometimes die there.\n|cffff5555can't|r: 3+ levels above you, elites, would likely kill you, take over a minute each, or players like you often die there (hidden unless you tick 'Show places you can't farm').\n\nHealth cost uses your health and armor against the mobs' level. Hover a row for the reason." },
+    { key = "status", title = "For you", titleAt = "At level %d", w = 120, tip = "Whether you can farm here, judged against your character (or, when you pick another level, against you imagined at it):\n\n|cff55dd55safe|r: the mobs are at most 1 level above you, not elites, die in under a minute, and cost you less than 60% of your health each.\n|cffffaa33risky|r: 2 levels above you, or each kill costs most of your health, or players like you sometimes die there.\n|cffff5555can't|r: 3+ levels above you, elites (unless 'Include elite mobs' is ticked in Settings; then they're risky until you're 3 levels above them), would likely kill you, take over a minute each, or players like you often die there (hidden unless you tick 'Show places you can't farm').\n\nHealth cost uses your health and armor against the mobs' level. Hover a row for the reason." },
 }
 local GATHER_COLS = {
     { key = "place", title = "Place", w = 190 },
@@ -543,6 +550,16 @@ local function headline()
     return line, "Prices: " .. ns.priceSource() .. ". " .. sharing
 end
 
+-- paintRows fills the rows on screen from the list as it is, without ranking it again.
+local function paintRows()
+    local shown = visibleRows()
+    scroll = math.max(0, math.min(scroll, #data - shown))
+    for i, r in ipairs(rows) do
+        local row = i <= shown and data[i + scroll]
+        if row then setRow(r, row) else r:Hide() end
+    end
+end
+
 function ns.refresh()
     if not frame or not frame:IsShown() then return end
     ns.refreshedAt = GetTime()
@@ -572,12 +589,7 @@ function ns.refresh()
     if mineButton and not (tab() == "spots" or tab() == "dungeons") then mineButton:Hide() end
     unsafeBox:SetChecked(ns.db.settings.showUnsafe)
     layoutColumns()
-    local shown = visibleRows()
-    scroll = math.max(0, math.min(scroll, #data - shown))
-    for i, r in ipairs(rows) do
-        local row = i <= shown and data[i + scroll]
-        if row then setRow(r, row) else r:Hide() end
-    end
+    paintRows()
     if #data == 0 then
         emptyText:SetText(({
             dungeons = "No dungeon runs at about your level yet. Runs you do, and runs other players share, show up here.",
@@ -592,9 +604,9 @@ function ns.refresh()
     local footer = ""
     if #data > 0 and tab() == "history" then
         local today, week, todaySec = 0, 0, 0
-        local midnight = time() - (time() % 86400)
+        local day = date("%Y%m%d", time())
         for _, h in ipairs(data) do
-            if h.start >= midnight then today, todaySec = today + h.value, todaySec + h.sec end
+            if date("%Y%m%d", h.start) == day then today, todaySec = today + h.value, todaySec + h.sec end
             if h.start >= time() - 7 * 86400 then week = week + h.value end
         end
         footer = ("Today: %s in %s. Last 7 days: %s. Values at the prices when each session ended."):format(C.money(today), duration(todaySec), C.money(week))
@@ -881,8 +893,8 @@ local function build()
     end
     f:EnableMouseWheel(true)
     f:SetScript("OnMouseWheel", function(_, delta)
-        scroll = math.max(0, math.min(scroll - delta * 3, #data - visibleRows()))
-        ns.refresh()
+        scroll = scroll - delta * 3
+        paintRows() -- only what's on screen: ranking every spot at each notch made scrolling stutter
     end)
 
     emptyText = f:CreateFontString(nil, "OVERLAY", "GameFontDisable")
@@ -937,12 +949,15 @@ SlashCmdList.FARMFOREVER = function(msg)
         ns.prices.forget()
         ns.print(ns.db.settings.vendorOnly and "counting vendor prices only." or "counting auction house prices.")
     elseif cmd == "overhead" and tonumber(arg) then
-        ns.db.settings.overhead = math.max(0, math.min(120, tonumber(arg)))
+        ns.db.settings.overhead = math.max(0, math.min(60, tonumber(arg)))
         ns.print(("counting %d seconds per kill for looting and walking to the next mob."):format(ns.db.settings.overhead))
     elseif cmd == "settings" or cmd == "options" or cmd == "config" then
         ns.openSettings()
     elseif cmd == "overlay" then
         ns.setOverlay(not ns.db.settings.overlay)
+    elseif cmd == "elites" or cmd == "elite" then
+        ns.setElites(not ns.db.settings.elites)
+        ns.print(ns.db.settings.elites and "elite mobs are included when you can handle them." or "elite mobs are left out.")
     elseif cmd == "clickthrough" or cmd == "click" then
         ns.setOverlayClickThrough(not ns.db.settings.overlayClickThrough)
         ns.print(ns.db.settings.overlayClickThrough and "the overlay now lets clicks through to the game; hold Alt to use it."
@@ -961,7 +976,7 @@ SlashCmdList.FARMFOREVER = function(msg)
     elseif cmd == "go" or cmd == "best" then
         ns.goBest()
     elseif cmd == "help" then
-        ns.print("/ff opens the window. /ff check: what works on this game client. /ff export and /ff import: swap data as a code. /ff minimap: show or hide the minimap button. /ff go: route to your best farm spot (with TomTom's arrow when installed). /ff settings: all the options. /ff overlay: show or hide the overlay. /ff clickthrough: let clicks go through the overlay (hold Alt to use it). /ff new: start a new session. /ff share on|off: share data with other players. /ff vendor: switch between auction house and vendor prices. /ff overhead <seconds>: time per kill spent looting and walking (now " .. ns.db.settings.overhead .. ").")
+        ns.print("/ff opens the window. /ff check: what works on this game client. /ff export and /ff import: swap data as a code. /ff minimap: show or hide the minimap button. /ff go: route to your best farm spot (with TomTom's arrow when installed). /ff settings: all the options. /ff elites: include elite mobs or leave them out. /ff overlay: show or hide the overlay. /ff clickthrough: let clicks go through the overlay (hold Alt to use it). /ff new: start a new session. /ff share on|off: share data with other players. /ff vendor: switch between auction house and vendor prices. /ff overhead <seconds>: time per kill spent looting and walking (now " .. ns.db.settings.overhead .. ").")
     else
         FarmForever_Toggle()
     end

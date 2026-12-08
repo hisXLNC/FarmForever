@@ -259,7 +259,7 @@ function G.decode(c, f, now)
     local r = { obj = tonumber(f[2]), map = tonumber(f[3]), cx = tonumber(f[4]), cy = tonumber(f[5]),
         nodes = tonumber(f[6]), farm = tonumber(f[7]), items = {}, t = now or time() }
     if not (r.obj and r.map and r.cx and r.cy and r.nodes and r.farm) then return false end
-    if r.obj < 1 or r.map < 1 or r.cx < 0 or r.cx >= ns.GRID or r.cy < 0 or r.cy >= ns.GRID then return false end
+    if r.obj < 1 or r.obj > 1e7 or r.map < 1 or r.map > 1e5 or r.cx < 0 or r.cx >= ns.GRID or r.cy < 0 or r.cy >= ns.GRID then return false end
     if r.nodes < 1 or r.nodes > 1e5 or r.farm < r.nodes * 3 or r.farm > 1e7 then return false end
     for id, q in (f[8] or ""):gmatch("(%d+):(%d+)") do
         id, q = tonumber(id), tonumber(q)
@@ -268,10 +268,7 @@ function G.decode(c, f, now)
     end
     c.gather = c.gather or {}
     local key = r.obj .. ":" .. ns.spotKey(r.map, r.cx, r.cy)
-    if not c.gather[key] then
-        c.gn = (c.gn or 0) + 1
-        if c.gn > 200 then return false end
-    end
+    if not c.gather[key] then ns.share.room(c.gather, 200) end
     c.gather[key] = r
     return true
 end

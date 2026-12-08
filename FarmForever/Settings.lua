@@ -147,6 +147,8 @@ local function build()
         "autoScan")
     y = checkbox(body, y, "Count vendor prices only", "For when you sell everything to vendors rather than on the auction house.",
         "vendorOnly", function(on) ns.db.settings.vendorOnly = on ns.prices.forget() end)
+    y = checkbox(body, y, "Include elite mobs", "Off: spots with elite mobs are never suggested. On: elites are judged like any mob, by whether your level, damage and health can handle them, and stay 'risky' until you're 3 levels above them.",
+        "elites", function(on) ns.setElites(on) end)
     y = slider(body, y, "Time per kill for looting and walking", "Added to every kill when working out what you should make. Raise it for spread-out mobs.",
         "overhead", 0, 60, 1, function(v) return v .. " s" end)
 

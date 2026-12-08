@@ -22,7 +22,8 @@ end
 -- channel ("from a code"), and checked the same way. Returns how many messages were taken in,
 -- and who it was from.
 function X.importCode(code)
-    code = (code or ""):gsub("%s+", "")
+    -- Line breaks from pasting go; spaces stay, since mob and dungeon names have them.
+    code = (code or ""):gsub("[\r\n\t]+", ""):gsub("^ +", ""):gsub(" +$", "")
     local who, body = code:match("^" .. X.CODE_HEAD .. ":([^:]+):(.*)$")
     if not who then return nil, "that isn't a FarmForever code" end
     if who == ns.me then return nil, "that's your own code" end

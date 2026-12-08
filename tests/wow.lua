@@ -212,7 +212,7 @@ C_AuctionHouse = {
     GetNumReplicateItems = function() return #W.replicate end,
     GetReplicateItemInfo = function(i)
         local e = W.replicate[i + 1]
-        return "x", 0, e.count, 1, true, 1, 0, 0, 0, e.buyout, 0, false, nil, nil, nil, 0, e.id, true
+        return "x", 0, e.count, 1, true, 1, 0, 0, 0, e.buyout, 0, false, nil, e.owner, nil, 0, e.id, true
     end,
 }
 

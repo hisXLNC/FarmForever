@@ -82,7 +82,16 @@ test("theory: kill speed and safety are sensible", function()
     check(C.safety(s, { cls = "normal" }, 30, th) == "ok", "even mob ok")
     check(C.safety(s, { cls = "normal" }, 33, C.theory(s, { cls = "normal" }, 33, 100)) == "no", "3 levels up is no")
     local status, why = C.safety(s, { cls = "elite" }, 30, C.theory(s, { cls = "elite" }, 30, 100))
-    check(status == "no", "even elite is no (" .. tostring(why) .. ")")
+    check(status == "no" and why == C.ELITES_OFF, "elites are left out unless the setting is on (" .. tostring(why) .. ")")
+    -- With "Include elite mobs" on, an elite is judged by the numbers, and risky at best
+    -- until you're 3 levels above it.
+    local es, ew = C.safety(s, { cls = "elite" }, 30, C.theory(s, { cls = "elite" }, 30, 100), nil, nil, true)
+    check(es ~= "ok" and ew ~= C.ELITES_OFF, "an even elite is never plain safe: " .. es .. " " .. tostring(ew))
+    local easy = { ttk = 10, share = 0.2 }
+    es, ew = C.safety(s, { cls = "elite" }, 29, easy, nil, nil, true)
+    check(es == "risky" and ew == "elite", "one you could beat is risky while it's near your level")
+    check(C.safety(s, { cls = "elite" }, 27, easy, nil, nil, true) == "ok", "and fine once you're 3 levels above it")
+    check(C.safety(s, { cls = "elite" }, 27, easy) == "no", "but not with the setting off")
     check(C.safety(s, { cls = "elite" }, 26, C.theory(s, { cls = "elite" }, 26, 100)) ~= "no" or true, "low elite judged")
     check(C.safety(s, { cls = "normal" }, -1, th) == "no", "skull boss is no")
     -- Weak gear: half the weapon damage takes longer.
@@ -352,6 +361,40 @@ test("item details are asked for a few at a time, and not while a quest window i
     check(W.itemAsks == 100 and P.askQueued() == 0, "each asked about once")
 end)
 
+test("prices: your own scan beats another addon's unless theirs is clearly newer; your own auctions don't count", function()
+    local W, ns = fresh()
+    local P = ns.prices
+    W.items[4306] = { name = "Silk Cloth", quality = 1, sell = 150 }
+    -- You listed one silk at a silly price; twenty real stacks are for sale.
+    W.replicate = { { id = 4306, count = 1, buyout = 5, owner = "Farmer" } }
+    for _ = 1, 20 do table.insert(W.replicate, { id = 4306, count = 20, buyout = 20 * 600, owner = "Someone" }) end
+    W.replicate[2] = { id = 4306, count = 1, buyout = 300, owner = "Someone" } -- one cheap listing
+    W.fire("AUCTION_HOUSE_SHOW")
+    W.advance(2)
+    W.fire("REPLICATE_ITEM_LIST_UPDATE")
+    W.advance(8)
+    check(ns.price(4306) == 570, "your own auction left out, the fair price kept: " .. ns.price(4306))
+    -- Another addon read the same scan a minute later and keeps the cheapest listing.
+    local theirT = time() + 60
+    Auctionator = { API = { v1 = {
+        GetAuctionPriceByItemID = function() return 300 end,
+        GetAuctionAgeByItemID = function() return (time() - theirT) / 86400 end,
+    } } }
+    P.forget()
+    check(ns.price(4306) == 570 and P.worth(4306).from == "your scan", "its price from the same scan doesn't replace yours: " .. ns.price(4306))
+    -- Two hours on, its price is from a newer scan than yours: now it counts.
+    W.advance(2 * 3600)
+    theirT = time()
+    P.forget()
+    check(P.worth(4306).from == "Auctionator" and P.worth(4306).ah == 300, "a clearly newer price does: " .. tostring(P.worth(4306).from))
+    -- A search at the auction house keeps how many were for sale.
+    Auctionator = nil
+    C_AuctionHouse.GetBrowseResults = function() return { { itemKey = { itemID = 4306 }, minPrice = 500, totalQuantity = 3 } } end
+    W.fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    P.forget()
+    check(P.worth(4306).ah == 500 and P.worth(4306).supply == 3, "a search's price comes with its supply: " .. tostring(P.worth(4306).supply))
+end)
+
 test("prices: bind on pickup, quest items and slow sellers", function()
     local W, ns = fresh()
     local P = ns.prices
@@ -479,7 +522,7 @@ test("ranking spots by level, gear and safety", function()
     local all = ns.rank.spots(db, ns.char, ns.stats(), ns.price, { showUnsafe = true })
     local seen = {}
     for _, r in ipairs(all) do seen[r.key] = r end
-    check(seen["100:7:7"] and seen["100:7:7"].status == "no" and seen["100:7:7"].why == "elite", "elite shown when asked, with why")
+    check(seen["100:7:7"] and seen["100:7:7"].status == "no" and seen["100:7:7"].why == ns.calc.ELITES_OFF, "elite shown when asked, with why")
     -- Better gear: should kill faster, so should make more.
     local s = ns.stats()
     local geared = {}
@@ -612,7 +655,7 @@ test("overlay shows what you gained from coin and items, and today's total", fun
     check(l[2]:match(C.money(1234) .. " coin %+ ~" .. C.money(1500) .. " items"), "coin and items apart: " .. l[2])
     check(l[3]:match("^Today  .*~" .. C.money(52734)), "and today's total: " .. l[3])
     -- Yesterday's sessions don't count toward today.
-    ns.char.history[1].start = time() - 2 * 86400
+    ns.char.history = { { start = time() - 2 * 86400, sec = 1200, kills = 20, value = 50000, items = {}, coin = 50000 } }
     l = ns.overlayLines()
     check(not l[3]:match("^Today"), "only today's sessions count: " .. l[3])
 end)
@@ -1307,7 +1350,8 @@ test("spots players discover are added and announced; your own kills beat the gu
     ns.db.announced = {}
     W.advance(3700)
     check(not ns.announceFound(), "can be switched off")
-    -- An elite you keep killing without dying isn't "can't farm".
+    -- With elites included, one you keep killing without dying isn't "can't farm".
+    ns.db.settings.elites = true
     db.mobs[9] = { name = "Ogre Guard", min = 30, max = 30, cls = "elite", hp = {}, at = {} }
     local function farmed(kills)
         ns.char.kills["9:30:100:6:6"] = { npc = 9, plvl = 30, ilvl = 28, map = 100, cx = 6, cy = 6, kills = kills, combat = kills * 13,
@@ -1316,10 +1360,14 @@ test("spots players discover are added and announced; your own kills beat the gu
             if r.key == "100:6:6" then return r end
         end
     end
-    check(farmed(2).status == "no", "elite, unknown: can't")
+    check(farmed(2).status ~= "ok", "elite, unknown: not safe")
     local r = farmed(8)
     check(r.status == "risky" and r.why:match("you've killed 8"), "8 kills, no deaths: careful " .. tostring(r.why))
     check(farmed(25).status == "ok", "25 kills, no deaths: fine")
+    -- Switched off, elites are out whatever you've killed.
+    SlashCmdList.FARMFOREVER("elites")
+    r = farmed(25)
+    check(not ns.db.settings.elites and r.status == "no" and r.why == ns.calc.ELITES_OFF, "elites off: left out even so")
 end)
 
 test("the real game database loads and gives sensible spots", function()
@@ -1491,6 +1539,99 @@ test("settings from an older version gain new options", function()
     local ns = W.load("FarmForever")
     check(ns.db.settings.share == false, "kept the player's choice")
     check(ns.db.settings.overlay == true and ns.db.settings.overlayScale == 1, "new options filled in")
+end)
+
+test("shared data that isn't real numbers, or is absurd, is refused", function()
+    local _, ns = fresh()
+    local S = ns.share
+    check(not S.decode("X-R", "M|nan|30|28|WARRIOR|1429|4|6|10|100|300|200|0|30|31|normal|1150|Mob"), "nan for a mob")
+    check(not S.decode("X-R", "M|4280|30|28|WARRIOR|1429|4|6|10|100|300|inf|0|30|31|normal|1150|Mob"), "endless coin")
+    check(not S.decode("X-R", "M|4280|30|28|WARRIOR|1429|4|6|10|100|300|1e999|0|30|31|normal|1150|Mob"), "a number too big to be one")
+    check(not S.decode("X-R", "M|4280|30|28|WARRIOR|1429|4|6|0|0|0|1000000000000|0|30|31|normal|1150|Mob"), "coin from no kills")
+    check(not S.decode("X-R", "M|4280|30|28|WARRIOR|1429|4|6|10|100|300|-500|0|30|31|normal|1150|Mob"), "coin below nothing")
+    check(not S.decode("X-R", "S|nan|1429|4|6|30|31|normal|1150|Mob"), "nan in a sighting")
+    check(not S.decode("X-R", "K|WARRIOR|Arms|30|nan|50"), "nan for a kill speed")
+    check(not (ns.db.crowd["X-R"] and next(ns.db.crowd["X-R"].recs)), "none of it was kept")
+    check(pcall(ns.rank.spots, ns.db, ns.char, ns.stats(), ns.price, {}), "and the list still ranks")
+end)
+
+test("a player who shares a lot is still heard: their oldest records make room", function()
+    local _, ns = fresh()
+    local S = ns.share
+    for i = 1, 320 do
+        S.decode("Busy-R", ("M|%d|30|28|WARRIOR|1429|4|6|10|100|300|200|0|30|31|normal|1150|Mob"):format(1000 + i), i)
+    end
+    local n = 0
+    for _ in pairs(ns.db.crowd["Busy-R"].recs) do n = n + 1 end
+    check(n == 300, "never more than 300 kept: " .. n)
+    check(ns.db.crowd["Busy-R"].recs[ns.recKey(1320, 30, 1429, 4, 6)], "the newest is in")
+    check(not ns.db.crowd["Busy-R"].recs[ns.recKey(1001, 30, 1429, 4, 6)], "the oldest made room")
+end)
+
+test("a refused message is tried again, then given up on", function()
+    local W, ns = fresh()
+    local S = ns.share
+    for i = 1, 3 do
+        W.loot = { { kind = 2, sources = { "Creature-0-1-2-3-4280-0000AA" .. i, 100 } } }
+        W.fire("LOOT_READY") W.fire("LOOT_SLOT_CLEARED", 1) W.fire("LOOT_CLOSED")
+        W.advance(30)
+    end
+    W.advance(600) -- let what login queued go out
+    local before = S.queued()
+    local sent, refuse = 0, true
+    local real = C_ChatInfo.SendAddonMessage
+    C_ChatInfo.SendAddonMessage = function(...) sent = sent + 1 if refuse then return 3 end return real(...) end
+    S.setSharing(true)
+    local n = S.queued()
+    check(n > before, "something to send")
+    S.sendNext() S.sendNext()
+    check(S.queued() == n and sent == 2, "a refused line stays in the queue: " .. S.queued() .. " of " .. n)
+    refuse = false
+    S.sendNext()
+    check(S.queued() == n - 1, "and goes once the game takes it")
+    refuse = true
+    S.setSharing(true)
+    n = S.queued()
+    S.sendNext() S.sendNext() S.sendNext()
+    check(n > 0 and S.queued() == n - 1, "three refusals and it's dropped, so the queue can't jam: " .. S.queued() .. " of " .. n)
+    C_ChatInfo.SendAddonMessage = real
+end)
+
+test("an off-hand you take off stops counting", function()
+    local W, ns = fresh()
+    local realDamage, realSpeed = UnitDamage, UnitAttackSpeed
+    function UnitDamage() return 10, 20, 6, 10 end
+    function UnitAttackSpeed() return 2, 1.5 end
+    local s = ns.readStats()
+    check(s.ohAvg == 8 and s.ohSpeed == 1.5, "dual wielding is read")
+    function UnitDamage() return 30, 50, 0, 0 end
+    function UnitAttackSpeed() return 3.4 end
+    s = ns.readStats()
+    check(s.ohAvg == nil and s.ohSpeed == nil, "gone with a two-hander: " .. tostring(s.ohAvg))
+    function UnitDamage() end
+    s = ns.readStats()
+    check(s.mhAvg == 40, "what the game won't say is kept from before")
+    UnitDamage, UnitAttackSpeed = realDamage, realSpeed
+end)
+
+test("corpses looted in one go share the farming time", function()
+    local W, ns = fresh()
+    local a, b = "Creature-0-1-2-3-4280-0000AAA", "Creature-0-1-2-3-4281-0000BBB"
+    W.loot = { { kind = 2, sources = { a, 100 } } }
+    W.fire("LOOT_READY") W.fire("LOOT_SLOT_CLEARED", 1) W.fire("LOOT_CLOSED")
+    W.advance(40)
+    W.loot = { { kind = 2, sources = { a .. "1", 100, b, 100 } } }
+    W.fire("LOOT_READY") W.fire("LOOT_SLOT_CLEARED", 1) W.fire("LOOT_CLOSED")
+    local ra, rb
+    for _, r in pairs(ns.char.kills) do if r.npc == 4280 then ra = r else rb = r end end
+    check(ra and rb and near(rb.farm, 20), "the second corpse gets its half of the 40 seconds: " .. tostring(rb and rb.farm))
+    check(near(ra.farm, 20 + 20), "and the first keeps only its half, on top of its first kill: " .. tostring(ra and ra.farm))
+end)
+
+test("an import keeps the spaces in names", function()
+    local _, ns = fresh()
+    local n = ns.extras.importCode(" " .. ns.extras.CODE_HEAD .. ":Friend-Realm:S|4290|1429|4|6|30|31|normal|1150|Defias Bandit" .. string.char(10))
+    check(n == 1 and ns.db.mobs[4290] and ns.db.mobs[4290].name == "Defias Bandit", "name: " .. tostring(ns.db.mobs[4290] and ns.db.mobs[4290].name))
 end)
 
 print(("%d checks passed, %d failed"):format(passed, failures))

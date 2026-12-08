@@ -280,6 +280,12 @@ end
 
 -- auctionPrice is the newest auction house price known for an item, when it was seen, where it
 -- came from, and how many were for sale (when known).
+--
+-- Your own scan is a fair price (one silly cheap listing doesn't set it) and knows how many
+-- were for sale. Other addons mostly keep the cheapest listing, and often read the very same
+-- scan a moment after FarmForever does. So another addon's price only replaces your own
+-- scan's when it's clearly newer.
+P.OWN_EDGE = 3600
 function P.auctionPrice(id, now)
     now = now or time()
     local book = P.book()
@@ -295,7 +301,7 @@ function P.auctionPrice(id, now)
     if sp then offer(sp, st, "other players") end
     for _, r in ipairs(readers) do
         local ok, p, t, n = pcall(r.read, id, now)
-        if ok then offer(p, t, r.name, n) end
+        if ok and (not own or (type(t) == "number" and t > own.t + P.OWN_EDGE)) then offer(p, t, r.name, n) end
     end
     -- When the newest price doesn't say how many were for sale, your own scan's count stands in.
     return best, bestT, from, supply or (own and own.n)
@@ -312,6 +318,10 @@ function ns.price(id)
 end
 
 function P.forget() cache = {} end
+-- forgetItems drops what was worked out for the items in a shared price line ("id:price,...").
+function P.forgetItems(list)
+    for id in list:gmatch("(%d+):") do cache[tonumber(id)] = nil end
+end
 
 function ns.itemName(id)
     local name, quality = itemInfo(id)
@@ -430,6 +440,7 @@ local function readScan()
     reading = true
     local listings, i = {}, 0
     local info = C_AuctionHouse.GetReplicateItemInfo
+    local me = ns.call(UnitName, "player") -- your own auctions don't say what things sell for
     local ticker
     local function finish()
         local now, n = time(), 0
@@ -453,8 +464,8 @@ local function readScan()
     local function step()
         local stop = math.min(total, i + 3000)
         for index = i, stop - 1 do
-            local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, id = info(index)
-            if id and buyout and buyout > 0 and count and count > 0 then
+            local _, _, count, _, _, _, _, _, _, buyout, _, _, _, owner, _, _, id = info(index)
+            if id and buyout and buyout > 0 and count and count > 0 and (not me or owner ~= me) then
                 local l = listings[id] or {}
                 listings[id] = l
                 l[#l + 1] = { buyout / count, count }
@@ -498,7 +509,7 @@ end)
 -- addon's scan. So each of those costs next to nothing: one check runs at a time, every few
 -- seconds, and reads the list once its size has stopped changing. A list already read isn't
 -- read again until a new one could exist (the game gives one at most every 15 minutes).
-local SETTLE, READ_AGAIN = 3, 10 * 60
+local SETTLE, READ_AGAIN = 3, 15 * 60
 local checking = false
 local function check(seenCount)
     local n = ns.call(C_AuctionHouse.GetNumReplicateItems) or 0
@@ -529,7 +540,9 @@ local function fromBrowse(results)
         local id = r.itemKey and r.itemKey.itemID
         if id and type(r.minPrice) == "number" and r.minPrice > 0 then
             local own = P.book().own[id]
-            if not own or now - own.t > DAY or r.minPrice < own.p then P.record(id, r.minPrice, now) end
+            if not own or now - own.t > DAY or r.minPrice < own.p then
+                P.record(id, r.minPrice, now, type(r.totalQuantity) == "number" and r.totalQuantity > 0 and r.totalQuantity or nil)
+            end
         end
     end
 end

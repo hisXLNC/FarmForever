@@ -25,14 +25,14 @@ You don't have to kill or loot anything to get an estimate. Spots come from four
 
 The list is always ranked at your auction house prices. When a spot's main drop gets cheaper, the spot drops down the list. It's marked **over-farmed** when that drop's price has fallen 15% or more in a week, or half as much again is for sale. A spot is marked **busy** when other FarmForever players have farmed there in the last 3 hours, and its estimate is lowered, since there are fewer mobs to go round.
 
-A spot is *safe* when its mobs are at most 1 level above you, aren't elites you can't handle, die in under a minute, and cost you less than 60% of your health a kill (worked out from your health and armor against the mobs' level). Spots are hidden, and the overlay says farming there is ineffective, when:
+A spot is *safe* when its mobs are at most 1 level above you, aren't elites, die in under a minute, and cost you less than 60% of your health a kill (worked out from your health and armor against the mobs' level). Spots are hidden, and the overlay says farming there is ineffective, when:
 - the mobs are 3 or more levels above you
-- the mobs are elites you can't solo
+- the mobs are elites. That's the default; tick **Include elite mobs** in Settings (or type `/ff elites`) and elites are judged like any mob, by whether your level, damage and health can handle them, and stay *risky* until you're 3 levels above them
 - the mobs would take more health than you have
 - the mobs take over a minute to kill
 - players like you keep dying there: more than one death in 20 kills, and at least 3 deaths, since one or two can be bad luck
 
-What you really do counts for more than these rules: mobs you keep killing without dying are *risky* after 5 kills and *safe* after 20, elite or not.
+What you really do counts for more than these rules: mobs you keep killing without dying are *risky* after 5 kills and *safe* after 20. That goes for elites too when they're included; with elites off, they stay out.
 
 A spot is marked *risky* instead of hidden when the mobs are 2 levels above you, a kill costs most of your health, or players like you sometimes die there (at least 2 deaths).
 
@@ -128,7 +128,7 @@ FarmForever also reads the prices other addons keep, when they're loaded:
 
 Other addons' prices are only read, as and when they're needed. FarmForever never changes them, and never shares them with other players: only your own scans are shared.
 
-If several sources have a price, the newest one wins: your own scan, prices other players shared, or one of these addons. Then:
+If several sources have a price, the newest one wins: your own scan, prices other players shared, or one of these addons. Another addon's price only replaces your own scan's when it's over an hour newer: your scan gives a fair price and knows how many were for sale, while other addons mostly keep the cheapest listing, often from the very same scan. Your own auctions aren't counted. Then:
 - the auction house's 5% cut comes off
 - items with only a few for sale count for less, since they sell slowly
 - items that bind when picked up count at the vendor price, and quest items at nothing

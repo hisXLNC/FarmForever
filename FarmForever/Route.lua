@@ -94,6 +94,13 @@ function RT.trip(map, x, y)
     return t and t.sec or nil
 end
 
+-- known is a trip time already worked out, without asking for one: for the overlay, which
+-- ranks every minute and shouldn't keep Polestar planning while you farm.
+function RT.known(map, x, y)
+    local t = trips[map .. ":" .. math.floor(x * 1000) .. ":" .. math.floor(y * 1000)]
+    return t and t.sec or nil
+end
+
 -- planNext asks Polestar for the next trip in the queue.
 function RT.planNext()
     local job = queue[1]

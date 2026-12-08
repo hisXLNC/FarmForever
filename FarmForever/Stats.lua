@@ -30,10 +30,21 @@ function ns.readStats()
 
     local minMH, maxMH, minOH, maxOH = ns.call(UnitDamage, "player")
     local mhSpeed, ohSpeed = ns.call(UnitAttackSpeed, "player")
+    -- gone: what the game did answer about, and you no longer have (an off-hand you took off),
+    -- so it isn't carried over from the last read below.
+    local gone = {}
     if minMH and maxMH then s.mhAvg, s.mhSpeed = (minMH + maxMH) / 2, mhSpeed end
-    if minOH and maxOH and ohSpeed and maxOH > 0 then s.ohAvg, s.ohSpeed = (minOH + maxOH) / 2, ohSpeed end
+    if minOH and maxOH and ohSpeed and maxOH > 0 then
+        s.ohAvg, s.ohSpeed = (minOH + maxOH) / 2, ohSpeed
+    elseif minMH and maxMH then
+        gone.ohAvg, gone.ohSpeed = true, true
+    end
     local rSpeed, rMin, rMax = ns.call(UnitRangedDamage, "player")
-    if rSpeed and rSpeed > 0 and rMin and rMax then s.rAvg, s.rSpeed = (rMin + rMax) / 2, rSpeed end
+    if rSpeed and rSpeed > 0 and rMin and rMax then
+        s.rAvg, s.rSpeed = (rMin + rMax) / 2, rSpeed
+    elseif rSpeed then
+        gone.rAvg, gone.rSpeed = true, true
+    end
     s.crit = ns.call(GetCritChance)
     s.rcrit = ns.call(GetRangedCritChance)
     s.spellPower = best(GetSpellBonusDamage, 2, 7)
@@ -59,7 +70,7 @@ function ns.readStats()
 
     -- Keep what was read before for anything this client wouldn't say.
     for k, v in pairs(ns.char.stats or {}) do
-        if s[k] == nil then s[k] = v end
+        if s[k] == nil and not gone[k] then s[k] = v end
     end
     s.t = time()
     if ns.learn then s.speed, s.speedFrom = ns.learn.speedFactor(s) end

@@ -137,8 +137,13 @@ C.ORDER = ORDER
 -- deathsPerKill comes from you and players like you who farmed it, when there is enough of it;
 -- deaths is how many deaths that is. One or two deaths can be bad luck (a pull gone wrong, a
 -- wandering elite), so it takes 2 to make a spot risky and 3 to rule it out.
+--
+-- Elites are left out altogether unless `elites` is set (the "Include elite mobs" setting).
+-- With it, an elite is judged by the same numbers as any mob (it has about 3 times the health
+-- and hits twice as hard), and is risky at best until you're 3 levels above it.
 C.DEATHS_RISKY, C.DEATHS_NO = 2, 3
-function C.safety(s, info, mlvl, th, deathsPerKill, deaths)
+C.ELITES_OFF = "elite (elites are off in Settings)"
+function C.safety(s, info, mlvl, th, deathsPerKill, deaths, elites)
     if deathsPerKill and (deaths or math.huge) < C.DEATHS_RISKY then deathsPerKill = nil end
     if deathsPerKill and deathsPerKill > 0.05 and (deaths or math.huge) < C.DEATHS_NO then
         deathsPerKill = math.min(deathsPerKill, 0.05) -- enough to be risky, not to rule it out
@@ -147,11 +152,13 @@ function C.safety(s, info, mlvl, th, deathsPerKill, deaths)
     local cls = info and info.cls or "normal"
     if cls == "worldboss" or mlvl < 0 then return "no", "a boss" end
     if mlvl - plvl >= 3 then return "no", "too high level" end
-    if (cls == "elite" or cls == "rareelite") and plvl < mlvl + 3 then return "no", "elite" end
+    local elite = cls == "elite" or cls == "rareelite"
+    if elite and not elites then return "no", C.ELITES_OFF end
     if th.share >= 1 then return "no", "would likely kill you" end
     if th.ttk > C.MAX_TTK then return "no", "takes too long to kill" end
     if deathsPerKill and deathsPerKill > 0.05 then return "no", "players like you die there" end
     if th.share > 0.6 then return "risky", "you'd lose most of your health each kill" end
+    if elite and plvl < mlvl + 3 then return "risky", "elite" end
     if mlvl - plvl == 2 then return "risky", "2 levels above you" end
     if deathsPerKill and deathsPerKill > 0.02 then return "risky", "players like you sometimes die there" end
     return "ok"
