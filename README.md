@@ -28,6 +28,7 @@ The list is always ranked at your auction house prices. When a spot's main drop 
 A spot is *safe* when its mobs are at most 1 level above you, aren't elites, die in under a minute, and cost you less than 60% of your health a kill (worked out from your health and armor against the mobs' level). Spots are hidden, and the overlay says farming there is ineffective, when:
 - the mobs are 3 or more levels above you
 - the mobs are elites. That's the default; tick **Include elite mobs** in Settings (or type `/ff elites`) and elites are judged like any mob, by whether your level, damage and health can handle them, and stay *risky* until you're 3 levels above them
+- fewer than 3 mobs spawn there, so you'd stand waiting for them, unless players have really farmed it (20 kills counted there). A mob that was only seen in passing, somewhere the game database doesn't know, is *risky* until someone farms it
 - the mobs would take more health than you have
 - the mobs take over a minute to kill
 - players like you keep dying there: more than one death in 20 kills, and at least 3 deaths, since one or two can be bad luck
@@ -54,6 +55,7 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
   - **Star** a spot (click its star, or right-click the row) to keep it at the top. Right-click a row to **hide** a spot you don't want suggested; `/ff unhide` or Settings > Farming brings hidden spots back.
   - Next to a price, an orange **3 listed** means few are for sale, so it may sell slowly or for less, and a grey **6d old** means the price hasn't been seen for that long (Settings > Prices sets how old counts).
   - **Gathering** ranks herb and ore spots the same way, from what you and others gathered and every node in the game database, and marks the ones that need more skill than you have.
+  - On Gathering, the **Skill needed** column says the most skill a node there needs (green when you have it), and **For skill** shows what you could gather with Mining and Herbalism at another skill. Tick **Show can't farm** to list the spots beyond yours.
   - **History** lists your past sessions: where, how long, how many kills and what you made an hour.
   - **Places** is a log of the time you spend in each place (zone and subzone), day by day, with your kills there and what you gained (coin, and items at what they sold for when you looted them). Time away (AFK) isn't counted. Settings > Your data sets how long it's kept: from today only to a year, or forever (30 days to start with).
   - Hover a spot to see each mob's kill time and value per kill, and its best drops.
@@ -72,9 +74,10 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
   - **Drops here:** a table of the mats that drop from the mobs you're killing now (the ones you've killed in the last 3 minutes): how many you got, the chance a kill drops each, what each sells for, and how its price moved this week. Grey vendor trash is added up on one line.
   - **Last line:** the room left in your bags, and how old your auction prices are
   Set it to **compact** (Settings > Overlay, its right-click menu, or `/ff compact`) and it shrinks to one line, with what you've gained, the rate and the time, until the mouse is over it.
+  Settings > Overlay > Rows picks which rows it shows: the coin and items split, today's total, the kill pace, how the spot is doing, a better spot, the drops, bag space and price age.
   Right-click the overlay for options. Set it to click through (in settings, its right-click menu, or `/ff clickthrough`) and the mouse goes to the game behind it; hold Alt to click, drag or right-click it.
 - **The minimap button** opens the window; right-click it for settings, drag it to move it.
-- **Settings:** Esc > Options > AddOns > FarmForever, or `/ff settings`, in six sections: **Overlay** (what it shows, compact, the gold goal, lock, click through, size, opacity, background), **Farming** (elite mobs, places you can't farm, time per kill, hidden spots), **Prices** (auction house reading, vendor-only prices, how old a price can be, the few-listed warning), **Alerts** (better spots, new spots, bags nearly full, a recap when a session ends, the minimap button), **Sharing** and **Your data**.
+- **Settings:** Esc > Options > AddOns > FarmForever, or `/ff settings`, in seven sections: **Look** (the modern flat theme, or classic with the game's own windows and buttons; `/ff theme modern` or `/ff theme classic`), **Overlay** (what it shows, compact, the gold goal, lock, click through, size, opacity, background), **Farming** (elite mobs, places you can't farm, time per kill, hidden spots), **Prices** (auction house reading, vendor-only prices, how old a price can be, the few-listed warning), **Alerts** (better spots, new spots, bags nearly full, a recap when a session ends, the minimap button), **Sharing** and **Your data**.
 - **More commands:**
   - `/ff overlay` shows or hides the overlay.
   - `/ff compact` shrinks the overlay to one line, or back. `/ff goal 500` sets a gold goal for the day (0 for none).
@@ -102,6 +105,10 @@ It compares that with the mob's health (from targeting it), its level and whethe
 Until someone loots a mob, its value per kill comes from the game database's loot table, or a guess from its level when it isn't in the database. The loot table counts as 20 kills, so real loot takes over as kills add up. The tooltip says where each figure comes from.
 
 **Drop chances on WoW: Forever.** The loot tables come from the original game, and WoW: Forever changed some drops and added others. So FarmForever also ships the drop chances players counted on WoW: Forever itself, from [Drop Tables](https://github.com/valcheffnet/DropTables): over 100,000 kills of about 2,600 mobs, skinning included. They're blended with the original tables, each counted kill weighing as much as one of the table's 20. A mob counted often therefore goes by what really drops on Forever, and the drops Forever added get a chance once players have seen them. A drop Forever added that never showed up in 50 or more counted kills is listed as rare. All of this is in the addon itself, so you don't need any other addon for it.
+
+**Loops.** Where a spot's mobs or nodes come back too slowly to keep you busy for an hour, the figure is for a loop: you clear the spot, then the best of the spots around it, and come back. An hour is filled with the spot itself first and then with the neighbours that pay best for the time they take, the ride there included. Mob loops take in the spots right next to it that are no more dangerous for you; gathering loops take in the spots up to two away that you have the skill for. A loop is listed once, at the best spot in it (marked *loop*, and the tooltip says what it takes in), and a spot belongs to one loop only, so no mobs or nodes are counted twice.
+
+**Node spacing.** How long a node takes is worked out from how many are up in the spot at a time: the more there are, the closer together they are. The ride between them is at the speed the addon has seen you ride (on foot until it has), plus about 10 seconds to gather and loot. Where the database doesn't know how many nodes there are, it's 40 seconds a node.
 
 **Mob density and respawns.** A spot is a tenth of the map each way. The looting and walking time per kill (12 seconds unless you change it) is for a spot with 8 spawns; with more mobs you walk less, with fewer you walk more (from half to two and a half times as long). And you can't kill mobs faster than they come back: with 2 mobs respawning every 5 minutes, you get at most 24 kills an hour however fast you are. The tooltip shows the spawns, respawn time and both kill rates.
 

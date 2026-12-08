@@ -7,7 +7,7 @@ local panel, category, standalone
 local refreshers = {}
 
 local function heading(parent, text, y)
-    local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    local fs = parent:CreateFontString(nil, "OVERLAY", ns.skin.font("large"))
     fs:SetPoint("TOPLEFT", 16, y)
     fs:SetText(text)
     local line = parent:CreateTexture(nil, "ARTWORK")
@@ -18,7 +18,7 @@ local function heading(parent, text, y)
 end
 
 local function note(parent, text, x, y, width)
-    local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local fs = parent:CreateFontString(nil, "OVERLAY", ns.skin.font("small"))
     fs:SetPoint("TOPLEFT", x, y)
     fs:SetWidth(width or 420)
     fs:SetJustifyH("LEFT")
@@ -28,10 +28,10 @@ local function note(parent, text, x, y, width)
 end
 
 local function checkbox(parent, y, label, help, key, onChange)
-    local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+    local cb = ns.skin.check(parent)
     cb:SetSize(26, 26)
     cb:SetPoint("TOPLEFT", 20, y)
-    local text = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    local text = cb:CreateFontString(nil, "OVERLAY", ns.skin.font("normal"))
     text:SetPoint("LEFT", cb, "RIGHT", 4, 1)
     text:SetText(label)
     note(parent, help, 52, y - 22)
@@ -44,7 +44,7 @@ local function checkbox(parent, y, label, help, key, onChange)
 end
 
 local function slider(parent, y, label, help, key, min, max, step, show, onChange)
-    local text = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    local text = parent:CreateFontString(nil, "OVERLAY", ns.skin.font("normal"))
     text:SetPoint("TOPLEFT", 24, y)
     local s = CreateFrame("Slider", nil, parent, "BackdropTemplate")
     s:SetOrientation("HORIZONTAL")
@@ -53,12 +53,24 @@ local function slider(parent, y, label, help, key, min, max, step, show, onChang
     s:SetMinMaxValues(min, max)
     s:SetValueStep(step)
     s:SetObeyStepOnDrag(true)
-    s:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
-    if s.SetBackdrop then
+    if ns.skin.modern() then
+        local track = s:CreateTexture(nil, "BACKGROUND")
+        track:SetPoint("LEFT")
+        track:SetPoint("RIGHT")
+        track:SetHeight(4)
+        track:SetColorTexture(1, 1, 1, 0.14)
+        local thumb = s:CreateTexture(nil, "OVERLAY")
+        thumb:SetSize(8, 16)
+        thumb:SetColorTexture(1, 0.82, 0, 1)
+        s:SetThumbTexture(thumb)
+    else
+        s:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
+    end
+    if s.SetBackdrop and not ns.skin.modern() then
         s:SetBackdrop({ bgFile = "Interface\\Buttons\\UI-SliderBar-Background", edgeFile = "Interface\\Buttons\\UI-SliderBar-Border",
             tile = true, tileSize = 8, edgeSize = 8, insets = { left = 3, right = 3, top = 6, bottom = 6 } })
     end
-    local value = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    local value = parent:CreateFontString(nil, "OVERLAY", ns.skin.font("gold"))
     value:SetPoint("LEFT", s, "RIGHT", 10, 0)
     local function paint(v)
         text:SetText(label)
@@ -81,7 +93,7 @@ local function slider(parent, y, label, help, key, min, max, step, show, onChang
 end
 
 local function button(parent, x, y, label, width, onClick)
-    local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    local b = ns.skin.button(parent)
     b:SetSize(width or 170, 24)
     b:SetPoint("TOPLEFT", x, y)
     b:SetText(label)
@@ -112,7 +124,7 @@ local function build()
         body = panel
     end
 
-    local title = body:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
+    local title = body:CreateFontString(nil, "OVERLAY", ns.skin.font("huge"))
     title:SetPoint("TOPLEFT", 16, -12)
     title:SetText("FarmForever |cffaaaaaav" .. ns.VERSION .. "|r")
     panel.titleText = title
@@ -121,11 +133,11 @@ local function build()
     -- Sections down the left; one shows at a time.
     local sections, nav = {}, {}
     local function show(name)
-        if not sections[name] then name = "Overlay" end
+        if not sections[name] then name = "Look" end
         ns.db.settings.settingsTab = name
         for n, f in pairs(sections) do f:SetShown(n == name) end
         for _, b in ipairs(nav) do
-            if b.name == name then b:LockHighlight() else b:UnlockHighlight() end
+            ns.skin.active(b, b.name == name)
         end
         if body ~= panel then body:SetHeight(math.max(300, sections[name].tall + 90)) end
     end
@@ -136,7 +148,7 @@ local function build()
         f:SetSize(480, 620)
         f:Hide()
         sections[name] = f
-        local b = CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
+        local b = ns.skin.button(body)
         b:SetSize(108, 24)
         b:SetPoint("TOPLEFT", 12, -70 - #nav * 28)
         b:SetText(name)
@@ -148,15 +160,53 @@ local function build()
     local function pct(v) return math.floor(v * 100 + 0.5) .. "%" end
     local function redraw() if ns.overlayRefresh then ns.overlayRefresh() end if ns.overlayUpdate then ns.overlayUpdate() end end
 
+    -- tick is a small checkbox with no help line, for lists of them.
+    local function tick(parent, x, y, label, key, onChange)
+        local cb = ns.skin.check(parent)
+        cb:SetSize(24, 24)
+        cb:SetPoint("TOPLEFT", x, y)
+        local text = cb:CreateFontString(nil, "OVERLAY", ns.skin.font("small"))
+        text:SetPoint("LEFT", cb, "RIGHT", 2, 0)
+        text:SetText(label)
+        cb:SetScript("OnClick", function(self)
+            ns.db.settings[key] = self:GetChecked() and true or false
+            if onChange then onChange() end
+        end)
+        refreshers[#refreshers + 1] = function() cb:SetChecked(ns.db.settings[key] ~= false) end
+    end
+
+    -- Look
+    local f = section("Look")
+    local y = heading(f, "Theme", -2)
+    note(f, "Modern is flat and dark. Classic uses the game's own windows and buttons, as FarmForever looked before. Changing it reloads the interface.", 24, y)
+    y = y - 40
+    local themes = {}
+    for i, t in ipairs({ { "modern", "Modern" }, { "classic", "Classic" } }) do
+        local b = button(f, 24 + (i - 1) * 130, y, t[2], 120, function() ns.setTheme(t[1]) end)
+        b.theme = t[1]
+        themes[i] = b
+    end
+    refreshers[#refreshers + 1] = function()
+        for _, b in ipairs(themes) do ns.skin.active(b, (ns.db.settings.theme or "modern") == b.theme) end
+    end
+    f.tall = -y + 40
+
     -- Overlay
-    local f = section("Overlay")
-    local y = heading(f, "Show", -2)
+    f = section("Overlay")
+    y = heading(f, "Show", -2)
     y = checkbox(f, y, "Show the overlay", "A small panel with what you've gained, your gold per hour, your kill speed, and a better spot when there is one.",
         "overlay", function(on) ns.setOverlay(on) end)
     y = checkbox(f, y, "Compact: one line until the mouse is over it", "Just what you've gained, the rate and the time. Move the mouse over it for the rest.",
         "overlayCompact", function(on) ns.db.settings.overlayCompact = on redraw() end)
-    y = checkbox(f, y, "Show what drops here", "The mats you've looted where you're farming and what the spot is known to drop, with what each sells for.",
-        "overlayDrops", function(on) ns.db.settings.overlayDrops = on redraw() end)
+    y = heading(f, "Rows", y - 4)
+    note(f, "Pick what the overlay shows. What you've gained and your gold an hour are always there.", 24, y)
+    y = y - 22
+    local ROWS = { { "ovSplit", "Coin and items apart" }, { "ovToday", "Today's total" }, { "ovPace", "Kill pace" }, { "ovSpot", "How this spot is doing" },
+        { "ovBetter", "A better spot" }, { "overlayDrops", "What drops here" }, { "ovBags", "Bag space" }, { "ovPriceAge", "How old prices are" } }
+    for i, r in ipairs(ROWS) do
+        tick(f, 20 + ((i - 1) % 2) * 220, y - math.floor((i - 1) / 2) * 24, r[2], r[1], redraw)
+    end
+    y = y - math.ceil(#ROWS / 2) * 24 - 10
     y = slider(f, y, "Gold goal for the day", "A bar on the overlay shows how far along you are, and how long it'll take at your rate.",
         "goalGold", 0, 2000, 25, function(v) return v > 0 and (v .. "g") or "off" end, redraw)
     y = heading(f, "Behaviour", y - 4)
@@ -284,7 +334,7 @@ local function build()
     f.tall = -y + 60
 
     panel:SetScript("OnShow", function()
-        show(ns.db.settings.settingsTab or "Overlay")
+        show(ns.db.settings.settingsTab or "Look")
         for _, r in ipairs(refreshers) do r() end
     end)
 
@@ -303,8 +353,7 @@ function ns.openSettings()
         if ok then return end
     end
     if not standalone then
-        local ok, f = pcall(CreateFrame, "Frame", "FarmForeverSettingsWindow", UIParent, "BasicFrameTemplateWithInset")
-        if not ok then f = CreateFrame("Frame", "FarmForeverSettingsWindow", UIParent) end
+        local f = ns.skin.window("FarmForeverSettingsWindow", "FarmForever settings (v" .. ns.VERSION .. ")")
         standalone = f
         f:SetSize(640, 640)
         f:SetPoint("CENTER")
@@ -315,7 +364,6 @@ function ns.openSettings()
         f:SetScript("OnDragStart", f.StartMoving)
         f:SetScript("OnDragStop", f.StopMovingOrSizing)
         tinsert(UISpecialFrames, "FarmForeverSettingsWindow")
-        if f.TitleText then f.TitleText:SetText("FarmForever settings (v" .. ns.VERSION .. ")") end
         panel:SetParent(f)
         panel:ClearAllPoints()
         panel:SetPoint("TOPLEFT", 6, -26)

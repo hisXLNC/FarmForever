@@ -19,7 +19,8 @@ local frameW = W
 local barX, barW, barMax  -- where the bar column is, and what a full bar stands for
 local finish
 local viewLevel           -- the level the window shows farming for; nil is your own
-local levelBox, mineButton
+local levelBox, mineButton, levelLabel
+local viewSkill           -- the gathering skill the Gathering tab shows spots for; nil is your own
 local levelWidgets = {}
 
 -- viewStats is your character at the level the window shows: yourself, or imagined at another
@@ -55,6 +56,46 @@ function ns.setElites(on)
     ns.refresh()
 end
 
+-- Gathering skill: your own Mining or Herbalism (the higher), or the one you picked to see what
+-- opens up at it.
+local function ownSkill()
+    local p = ns.readStats().profs or {}
+    return math.max(p.Mining or 0, p.Herbalism or 0, 1)
+end
+
+-- gatherStats is your character for the Gathering tab: as you are, or imagined with Mining and
+-- Herbalism at the skill you picked.
+local function gatherStats()
+    local s = ns.readStats()
+    if not viewSkill then return s end
+    local g = {}
+    for k, v in pairs(s) do g[k] = v end
+    g.profs = {}
+    for k, v in pairs(s.profs or {}) do g.profs[k] = v end
+    g.profs.Mining, g.profs.Herbalism = viewSkill, viewSkill
+    return g
+end
+
+function ns.setViewSkill(skill)
+    if skill then skill = math.max(1, math.min(600, math.floor(skill))) end
+    viewSkill, scroll = skill, 0
+    ns.refresh()
+end
+
+-- needsText is the skill a gathering spot needs: green when you have it, red when you don't.
+local function needsText(row)
+    local profs = gatherStats().profs or {}
+    local names = {}
+    for prof in pairs(row.needs or {}) do names[#names + 1] = prof end
+    table.sort(names)
+    local parts = {}
+    for _, prof in ipairs(names) do
+        local need = row.needs[prof]
+        parts[#parts + 1] = ((profs[prof] or 0) >= need and "|cff55dd55" or "|cffff5555") .. prof .. " " .. need .. "|r"
+    end
+    return #parts > 0 and table.concat(parts, ", ") or "|cff777777-|r"
+end
+
 function ns.setViewLevel(level)
     local mine = ns.stats().level
     if level then level = math.max(1, math.min(maxLevel(), math.floor(level))) end
@@ -71,7 +112,7 @@ local SPOT_COLS = {
     { key = "drops", title = "Main drops", w = 270, tip = "The items that make most of the money here, with what each sells for on the auction house now (from your scan, other players' scans, or another price addon you have loaded, whichever is newest). Grey prices are vendor prices: no auction house price is known yet, or the vendor pays more.\n\n|cffffaa333 listed|r: few are for sale, so it may sell slowly or for less.\n|cff8888886d old|r: the price hasn't been seen for that long (set how old counts in Settings).\n\nHover a row for drop chances and price trends." },
     { key = "worth", title = "Expected", w = 120, sort = true, tip = "The best guess of what you'll make an hour here, and what the list is ranked by.\n\nUntil someone has farmed here it's the same as 'By your stats' (marked 'stats'). Once you or players like you farm here, it moves towards what was actually made: the more time farmed, the more the real results count, and your own time counts double. The trip there is allowed for when Polestar can time it." },
     { key = "trip", title = "Trip", w = 60, tip = "How long it takes to get there from where you are, by Polestar's travel planner (flight paths and boats included). Needs Polestar." },
-    { key = "theory", title = "By your stats", titleAt = "By stats at %d", w = 95, sort = true, tip = "Worked out from your character alone: how fast your level, gear and spec should kill these mobs, how much resting that needs, the time to loot and walk to the next one, and what they drop at today's prices. Never changes because of what anyone actually made." },
+    { key = "theory", title = "By your stats", titleAt = "By stats at %d", w = 95, sort = true, tip = "Worked out from your character alone: how fast your level, gear and spec should kill these mobs, how much resting that needs, the time to loot and walk to the next one, and what they drop at today's prices. Never changes because of what anyone actually made.\n\nWhere the mobs come back too slowly to keep you busy for an hour, it's worked out as a |cff66ccffloop|r with the spots next to it that are no more dangerous for you: you clear this one, then the best of those, and come back. Hover the row to see what the loop takes in." },
     { key = "you", title = "You made", w = 80, sort = true, tip = "What you actually made an hour here, at about your current level." },
     { key = "players", title = "Players like you", w = 110, sort = true, tip = "What players of about your level and gear made an hour here (the middle of them)." },
     { key = "status", title = "For you", titleAt = "At level %d", w = 120, tip = "Whether you can farm here, judged against your character (or, when you pick another level, against you imagined at it):\n\n|cff55dd55safe|r: the mobs are at most 1 level above you, not elites, die in under a minute, and cost you less than 60% of your health each.\n|cffffaa33risky|r: 2 levels above you, or each kill costs most of your health, or players like you sometimes die there.\n|cffff5555can't|r: 3+ levels above you, elites (unless 'Include elite mobs' is ticked in Settings; then they're risky until you're 3 levels above them), would likely kill you, take over a minute each, or players like you often die there (hidden unless you tick 'Show places you can't farm').\n\nHealth cost uses your health and armor against the mobs' level. Hover a row for the reason." },
@@ -81,9 +122,10 @@ local GATHER_COLS = {
     { key = "place", title = "Place", w = 190 },
     { key = "nodes", title = "Nodes", w = 170 },
     { key = "drops", title = "Main drops", w = 230, tip = "What a node there gives, with auction house prices (white) or vendor prices (grey)." },
-    { key = "worth", title = "Expected", w = 120, tip = "The best guess of what you'll make an hour gathering here. Until someone gathers here it's worked out from the game database: how many nodes there are, how fast they come back, about 40 seconds riding between nodes, and what a node gives at today's prices." },
+    { key = "worth", title = "Expected", w = 120, tip = "The best guess of what you'll make an hour gathering here. Until someone gathers here it's worked out from the game database: how many nodes are up at a time and so how far apart they are, how fast you ride between them (as fast as the addon has seen you ride; on foot until then), how fast they come back, and what a node gives at today's prices.\n\nA spot's nodes rarely keep you busy for an hour, so it's worked out as a |cff66ccffloop|r with the spots up to two away that you have the skill for. Hover the row to see what the loop takes in." },
     { key = "you", title = "You made", w = 80 },
     { key = "players", title = "Players", w = 100, tip = "What other FarmForever players made an hour gathering here (the middle of them)." },
+    { key = "needs", title = "Skill needed", w = 120, tip = "The most skill a node there needs. Green when you have it, red when you don't. Set 'For skill' above to see what opens up at another skill, and tick 'Show can't farm' to list the spots beyond yours." },
     { key = "status", title = "For you", w = 130, tip = "Whether your Herbalism or Mining skill is high enough for the nodes there." },
 }
 local HISTORY_COLS = {
@@ -292,6 +334,24 @@ local function spotTooltip(owner, row)
             row.spawns, n > 0 and duration(respawn / n) or "?", row.cap or 0, row.walk + 0.5, row.kph + 0.5,
             row.capped and " (you'd kill them faster than they come back)" or ""), 0.8, 0.8, 0.8, true)
     end
+    if row.gather and row.up and row.up > 0 then
+        GameTooltip:AddLine(("About %d node%s up here at a time, about %ds each with the way between them, and they come back fast enough for %d an hour."):format(
+            row.up + 0.5, row.up < 1.5 and " is" or "s are", row.secs + 0.5, row.cap + 0.5), 0.8, 0.8, 0.8, true)
+    end
+    if row.loop then
+        local names, seen = {}, { [place(row)] = true }
+        for i = 2, #row.loop do
+            local name = spotPlace(row.loop[i].key)
+            if not seen[name] then seen[name], names[#names + 1] = true, name end
+        end
+        local n = #row.loop - 1
+        GameTooltip:AddLine(("Loop: what's here keeps you busy about %d minutes of an hour, so it's worked out with %s around it%s. The loop should make about %s an hour, against %s staying in this spot."):format(
+            row.cell.time / 60 + 0.5, n == 1 and "the spot" or ("the " .. n .. " spots"),
+            #names > 0 and (" (" .. table.concat(names, "; ", 1, math.min(3, #names)) .. (#names > 3 and "; ..." or "") .. ")") or "",
+            C.money(row.theory), C.money(row.alone)), 0.4, 0.8, 1, true)
+    elseif row.partOf then
+        GameTooltip:AddLine(("Part of the loop around %s. This is what it makes on its own."):format(spotPlace(row.partOf)), 0.4, 0.8, 1, true)
+    end
     if row.busy and row.busy > 0 then
         GameTooltip:AddLine(("Busy: %d other player%s farmed here in the last %d hours, so expect fewer mobs (the estimate allows for it)."):format(
             row.busy, row.busy == 1 and "" or "s", ns.rank.BUSY_HOURS), 1, 0.67, 0.2, true)
@@ -468,10 +528,18 @@ local function marks()
 end
 
 -- starText is the star at the start of a row: gold when the spot is starred, faint when not.
-function ns.starText(key)
-    local stars = marks()
-    if stars[key] then return "|T" .. STAR .. ":14:14|t" end
-    return "|T" .. STAR .. ":14:14:0:0:64:64:0:64:0:64:70:70:70|t"
+function ns.starText() return "" end -- the star is a picture on the row, drawn in setRow
+
+local function paintStar(r, row)
+    if not r.star then return end
+    if (tab() == "spots" or tab() == "gather") and row.key then
+        local on = marks()[row.key] and true or false
+        r.star:SetDesaturated(not on)
+        r.star:SetAlpha(on and 1 or 0.28)
+        r.star:Show()
+    else
+        r.star:Hide()
+    end
 end
 
 function ns.toggleStar(key)
@@ -568,8 +636,8 @@ local function setRow(r, row)
     elseif tab() == "gather" then
         local names = table.concat(row.names or {}, ", ")
         texts = { ns.starText(row.key), place(row), names, dropsText(row), "|cffffd100" .. gph(row.expected) .. "|r" .. ((row.you or row.players) and "" or " |cff888888stats|r"),
-            gph(row.you), row.players and (gph(row.players) .. " |cffaaaaaa(" .. row.playersN .. ")|r") or gph(nil),
-            COLOR[row.status] .. (row.status == "ok" and "skill OK" or (row.why or "")) .. "|r" }
+            gph(row.you), row.players and (gph(row.players) .. " |cffaaaaaa(" .. row.playersN .. ")|r") or gph(nil), needsText(row),
+            COLOR[row.status] .. (row.status == "ok" and "skill OK" or (row.why or "")) .. "|r" .. (row.loop and " |cff66ccffloop|r" or "") }
     elseif tab() == "dungeons" then
         texts = { row.name, row.minLevel and (row.minLevel == row.maxLevel and tostring(row.minLevel) or (row.minLevel .. "-" .. row.maxLevel)) or "",
             gph(row.you), row.players and (gph(row.players) .. " |cffaaaaaa(" .. row.playersN .. ")|r") or gph(nil),
@@ -583,7 +651,7 @@ local function setRow(r, row)
             row.players and (gph(row.players) .. " |cffaaaaaa(" .. row.playersN .. ")|r") or gph(nil),
             COLOR[row.status] .. (row.status == "ok" and "safe" or row.status == "risky" and "risky" or "can't") .. "|r"
                 .. (row.over and " |cffffaa33over-farmed|r" or (row.busy or 0) > 0 and " |cffffaa33busy|r" or "")
-                .. (row.found and " |cff66ccfffound|r" or "") }
+                .. (row.found and " |cff66ccfffound|r" or "") .. (row.loop and " |cff66ccffloop|r" or "") }
     end
     for i, c in ipairs(r.cells) do c:SetText(texts[i] or "") end
     if r.bar then
@@ -597,6 +665,7 @@ local function setRow(r, row)
             r.bar:Hide()
         end
     end
+    paintStar(r, row)
     r.total:SetShown(row.total and true or false)
     r:Show()
 end
@@ -754,7 +823,14 @@ local function cardList()
             or DIMC .. "not a known spot|r" },
     }
     if t == "gather" then
-        list[3] = { "Your skills", ns.profsText(ns.readStats()) or DIMC .. "no gathering skill|r" }
+        local profs, parts = ns.readStats().profs or {}, {}
+        for _, prof in ipairs({ "Mining", "Herbalism", "Skinning" }) do
+            if profs[prof] then parts[#parts + 1] = prof .. " " .. profs[prof] end
+        end
+        local mine = #parts > 0 and table.concat(parts, ", ") or DIMC .. "no gathering skill|r"
+        list[3] = viewSkill and { "Showing skill " .. viewSkill, IMAGINED .. "Mining and Herbalism at " .. viewSkill .. "|r" .. DIMC .. " · yours: |r" .. mine }
+            or { "Your skills", mine }
+        if viewSkill then list[1][1] = "Best at skill " .. viewSkill end
     else
         local should, took = 0, 0
         for _, row in ipairs(raw) do
@@ -807,7 +883,7 @@ finish = function()
         end
     end
     for _, t in ipairs(tabs) do
-        if t.key == tab() then t:LockHighlight() else t:UnlockHighlight() end
+        ns.skin.active(t, t.key == tab())
     end
     unsafeBox:SetShown(spots)
     for _, w in ipairs(filterWidgets) do w:SetShown(spots) end
@@ -816,10 +892,11 @@ finish = function()
     end
     for _, b in ipairs(rangeButtons) do
         b:SetShown(tab() == "places")
-        if b.range == (ns.db.settings.placesRange or "all") then b:LockHighlight() else b:UnlockHighlight() end
+        ns.skin.active(b, b.range == (ns.db.settings.placesRange or "all"))
     end
-    for _, w in ipairs(levelWidgets) do w:SetShown(tab() == "spots" or tab() == "dungeons") end
-    if mineButton and not (tab() == "spots" or tab() == "dungeons") then mineButton:Hide() end
+    for _, w in ipairs(levelWidgets) do w:SetShown(tab() == "spots" or tab() == "dungeons" or tab() == "gather") end
+    if levelLabel then levelLabel:SetText(tab() == "gather" and "For skill" or "For level") end
+    if mineButton and not (tab() == "spots" or tab() == "dungeons" or tab() == "gather") then mineButton:Hide() end
     unsafeBox:SetChecked(ns.db.settings.showUnsafe)
     layoutColumns()
     paintCards()
@@ -872,13 +949,14 @@ function ns.refresh()
     if not frame or not frame:IsShown() then return end
     ns.refreshedAt = GetTime()
     local s = ns.viewStats()
-    if levelBox and not levelBox:HasFocus() then levelBox:SetText(tostring(s.level or "")) end
-    if mineButton then mineButton:SetShown(s.imagined and true or false) end
+    local gathering = tab() == "gather"
+    if levelBox and not levelBox:HasFocus() then levelBox:SetText(tostring(gathering and (viewSkill or ownSkill()) or s.level or "")) end
+    if mineButton then mineButton:SetShown(((gathering and viewSkill) or (not gathering and s.imagined)) and true or false) end
     local opts = { overhead = ns.db.settings.overhead, showUnsafe = ns.db.settings.showUnsafe, sort = ns.db.settings.sort }
     if tab() == "dungeons" then
         raw = ns.rank.dungeons(ns.db, ns.char, s, ns.price)
     elseif tab() == "gather" then
-        raw = ns.gather.spots(ns.db, ns.char, ns.readStats(), ns.price, opts)
+        raw = ns.gather.spots(ns.db, ns.char, gatherStats(), ns.price, opts)
     elseif tab() == "history" then
         raw = historyRows()
     elseif tab() == "places" then
@@ -946,8 +1024,7 @@ function ns.goBest()
 end
 
 local function build()
-    local ok, f = pcall(CreateFrame, "Frame", "FarmForeverFrame", UIParent, "BasicFrameTemplateWithInset")
-    if not ok then f = CreateFrame("Frame", "FarmForeverFrame", UIParent, "BackdropTemplate") end
+    local f = ns.skin.window("FarmForeverFrame", "FarmForever |cffaaaaaav" .. ns.VERSION .. "|r")
     frame = f
     f:SetSize(W, ns.db.settings.winH or H)
     f:SetPoint("CENTER")
@@ -959,31 +1036,34 @@ local function build()
     f:SetScript("OnDragStop", f.StopMovingOrSizing)
     f:SetClampedToScreen(true)
     tinsert(UISpecialFrames, "FarmForeverFrame") -- Escape closes it
-    local titleText = "FarmForever |cffaaaaaav" .. ns.VERSION .. "|r"
-    if f.TitleText then
-        f.TitleText:SetText(titleText)
-    else
-        local t = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        t:SetPoint("TOP", 0, -12)
-        t:SetText(titleText)
-        f.titleText = t
-    end
-    if f.SetBackdrop and not f.TitleText then
-        f:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background", edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-            tile = true, tileSize = 32, edgeSize = 32, insets = { left = 8, right = 8, top = 8, bottom = 8 } })
-    end
-
-    f.line1 = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    f.line1 = f:CreateFontString(nil, "OVERLAY", ns.skin.font("normal"))
     f.line1:SetPoint("TOPLEFT", 14, -32)
     f.line1:SetWidth(W - 28)
     f.line1:SetJustifyH("LEFT")
-    f.line2 = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    f.line2 = f:CreateFontString(nil, "OVERLAY", ns.skin.font("goldSmall"))
     f.line2:SetPoint("TOPLEFT", f.line1, "BOTTOMLEFT", 0, -4)
     f.line2:SetWidth(W - 28)
     f.line2:SetJustifyH("LEFT")
+    -- One line each, so a long one never runs into the tabs; hover for all of it.
+    f.line1:SetWordWrap(false)
+    f.line2:SetWordWrap(false)
+    local more = CreateFrame("Frame", nil, f)
+    more:SetPoint("TOPLEFT", 12, -30)
+    more:SetPoint("TOPRIGHT", -12, -30)
+    more:SetHeight(36)
+    more:EnableMouse(true)
+    more:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:AddLine("FarmForever")
+        GameTooltip:AddLine(f.line1:GetText() or "", 1, 1, 1, true)
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(f.line2:GetText() or "", 1, 0.82, 0, true)
+        GameTooltip:Show()
+    end)
+    more:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     for i, t in ipairs({ { "spots", "Farm spots" }, { "gather", "Gathering" }, { "dungeons", "Dungeons" }, { "history", "History" }, { "places", "Places" } }) do
-        local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        local b = ns.skin.button(f)
         b:SetSize(104, 22)
         b:SetPoint("TOPLEFT", 12 + (i - 1) * 108, -78)
         b:SetText(t[2])
@@ -994,12 +1074,12 @@ local function build()
         end)
         tabs[i] = b
     end
-    local settingsButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    local settingsButton = ns.skin.button(f)
     settingsButton:SetSize(90, 22)
     settingsButton:SetPoint("TOPRIGHT", -14, -78)
     settingsButton:SetText("Settings")
     settingsButton:SetScript("OnClick", function() ns.openSettings() end)
-    local overlayButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    local overlayButton = ns.skin.button(f)
     overlayButton:SetSize(110, 22)
     overlayButton:SetPoint("RIGHT", settingsButton, "LEFT", -6, 0)
     overlayButton:SetText("Overlay on/off")
@@ -1012,9 +1092,9 @@ local function build()
         local bg = c:CreateTexture(nil, "BACKGROUND")
         bg:SetAllPoints()
         bg:SetColorTexture(1, 1, 1, 0.06)
-        c.label = c:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        c.label = c:CreateFontString(nil, "OVERLAY", ns.skin.font("dim"))
         c.label:SetPoint("TOPLEFT", 8, -5)
-        c.value = c:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        c.value = c:CreateFontString(nil, "OVERLAY", ns.skin.font("normal"))
         c.value:SetPoint("TOPLEFT", 8, -20)
         c.value:SetJustifyH("LEFT")
         c.value:SetWordWrap(false)
@@ -1023,12 +1103,12 @@ local function build()
     end
 
     -- Search, and the filters beside it.
-    searchBox = CreateFrame("EditBox", nil, f, "InputBoxTemplate")
+    searchBox = ns.skin.edit(f)
     searchBox:SetSize(150, 20)
     searchBox:SetPoint("TOPLEFT", 20, BAR2_Y - 1)
     searchBox:SetAutoFocus(false)
     searchBox:SetMaxLetters(40)
-    local hint = searchBox:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    local hint = searchBox:CreateFontString(nil, "OVERLAY", ns.skin.font("dim"))
     hint:SetPoint("LEFT", 2, 0)
     hint:SetText("Search place, mob or item")
     searchBox:SetScript("OnTextChanged", function(self)
@@ -1040,10 +1120,10 @@ local function build()
     searchBox:SetScript("OnEscapePressed", function(self) self:SetText("") self:ClearFocus() end)
     filterWidgets[1] = searchBox
     local function filterBox(x, text, key, tip)
-        local b = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+        local b = ns.skin.check(f)
         b:SetSize(24, 24)
         b:SetPoint("TOPLEFT", x, BAR2_Y + 1)
-        local l = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        local l = b:CreateFontString(nil, "OVERLAY", ns.skin.font("small"))
         l:SetPoint("LEFT", b, "RIGHT", 0, 0)
         l:SetText(text)
         b.key = key
@@ -1066,7 +1146,7 @@ local function build()
 
     -- Places: how far back to show.
     for i, r in ipairs({ { "today", "Today" }, { "week", "7 days" }, { "all", "All" } }) do
-        local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        local b = ns.skin.button(f)
         b:SetSize(70, 22)
         b:SetPoint("TOPLEFT", 12 + (i - 1) * 74, BAR2_Y)
         b:SetText(r[2])
@@ -1079,12 +1159,12 @@ local function build()
         rangeButtons[i] = b
     end
 
-    unsafeBox = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+    unsafeBox = ns.skin.check(f)
     unsafeBox:SetSize(24, 24)
     unsafeBox:SetPoint("TOPLEFT", 420, BAR2_Y + 1)
-    local label = unsafeBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local label = unsafeBox:CreateFontString(nil, "OVERLAY", ns.skin.font("small"))
     label:SetPoint("LEFT", unsafeBox, "RIGHT", 0, 0)
-    label:SetText("Show can't-farm")
+    label:SetText("Show can't farm")
     unsafeBox:SetScript("OnClick", function(self)
         ns.db.settings.showUnsafe = self:GetChecked() and true or false
         ns.refresh()
@@ -1092,47 +1172,64 @@ local function build()
 
     -- Level picker: see where to farm at another level. Type a level, use the arrows, or
     -- scroll the mouse wheel over it; "Mine" goes back to your own.
-    local levelLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    levelLabel = f:CreateFontString(nil, "OVERLAY", ns.skin.font("goldSmall"))
     levelLabel:SetPoint("TOPLEFT", 560, BAR2_Y - 5)
     levelLabel:SetText("For level")
-    local down = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    local down = ns.skin.button(f)
     down:SetSize(22, 22)
     down:SetPoint("TOPLEFT", 618, BAR2_Y)
     down:SetText("<")
-    levelBox = CreateFrame("EditBox", nil, f, "InputBoxTemplate")
+    levelBox = ns.skin.edit(f)
     levelBox:SetSize(30, 20)
     levelBox:SetPoint("LEFT", down, "RIGHT", 8, 0)
     levelBox:SetAutoFocus(false)
     levelBox:SetNumeric(true)
-    levelBox:SetMaxLetters(2)
+    levelBox:SetMaxLetters(3)
     levelBox:SetJustifyH("CENTER")
-    local up = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    local up = ns.skin.button(f)
     up:SetSize(22, 22)
     up:SetPoint("LEFT", levelBox, "RIGHT", 4, 0)
     up:SetText(">")
-    mineButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    mineButton = ns.skin.button(f)
     mineButton:SetSize(54, 22)
     mineButton:SetPoint("LEFT", up, "RIGHT", 4, 0)
     mineButton:SetText("Mine")
     mineButton:Hide()
+    -- On the Gathering tab the same picker sets a skill, in steps of 25.
     local function shown() return ns.viewStats().level or 1 end
-    down:SetScript("OnClick", function() ns.setViewLevel(shown() - 1) end)
-    up:SetScript("OnClick", function() ns.setViewLevel(shown() + 1) end)
-    mineButton:SetScript("OnClick", function() ns.setViewLevel(nil) end)
+    local function step(by)
+        if tab() == "gather" then
+            local now = viewSkill or ownSkill()
+            ns.setViewSkill(by > 0 and (math.floor(now / 25) + 1) * 25 or math.max(1, (math.ceil(now / 25) - 1) * 25))
+        else
+            ns.setViewLevel(shown() + by)
+        end
+    end
+    down:SetScript("OnClick", function() step(-1) end)
+    up:SetScript("OnClick", function() step(1) end)
+    mineButton:SetScript("OnClick", function()
+        if tab() == "gather" then ns.setViewSkill(nil) else ns.setViewLevel(nil) end
+    end)
     levelBox:SetScript("OnEnterPressed", function(self)
         self:ClearFocus()
-        ns.setViewLevel(tonumber(self:GetText()))
+        if tab() == "gather" then ns.setViewSkill(tonumber(self:GetText())) else ns.setViewLevel(tonumber(self:GetText())) end
     end)
     levelBox:SetScript("OnEscapePressed", function(self)
         self:ClearFocus()
         ns.refresh()
     end)
     levelBox:EnableMouseWheel(true)
-    levelBox:SetScript("OnMouseWheel", function(_, delta) ns.setViewLevel(shown() + delta) end)
+    levelBox:SetScript("OnMouseWheel", function(_, delta) step(delta) end)
     levelWidgets = { levelLabel, down, levelBox, up }
     for _, w in ipairs({ down, up, levelBox, mineButton }) do
         w:HookScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            if tab() == "gather" then
+                GameTooltip:AddLine("Gathering spots for another skill")
+                GameTooltip:AddLine("Shows what you could gather with Mining and Herbalism at the skill you pick. Type a skill and press Enter, use the arrows (25 at a time), or scroll the mouse wheel here. Mine goes back to your own skill.", 1, 1, 1, true)
+                GameTooltip:Show()
+                return
+            end
             GameTooltip:AddLine("Farm spots for another level")
             GameTooltip:AddLine("Shows where to farm at the level you pick, imagining you geared as well for it as you are now. Type a level and press Enter, use the arrows, or scroll the mouse wheel here. Mine goes back to your own level.", 1, 1, 1, true)
             GameTooltip:Show()
@@ -1142,7 +1239,7 @@ local function build()
 
     for i = 1, #SPOT_COLS do
         local h = CreateFrame("Button", nil, f)
-        h.text = h:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        h.text = h:CreateFontString(nil, "OVERLAY", ns.skin.font("goldSmall"))
         h.text:SetPoint("LEFT", 4, 0)
         h:SetScript("OnClick", function(self)
             if self.col.sort then
@@ -1215,10 +1312,15 @@ local function build()
         r.total:Hide()
         r.bar = r:CreateTexture(nil, "ARTWORK")
         r.bar:Hide()
+        r.star = r:CreateTexture(nil, "ARTWORK")
+        r.star:SetSize(13, 13)
+        r.star:SetPoint("LEFT", 6, 0)
+        r.star:SetTexture(STAR)
+        r.star:Hide()
         r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         r.cells = {}
         for c = 1, #SPOT_COLS do
-            local fs = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            local fs = r:CreateFontString(nil, "OVERLAY", ns.skin.font("small"))
             fs:SetJustifyH("LEFT")
             fs:SetWordWrap(false)
             r.cells[c] = fs
@@ -1266,11 +1368,11 @@ local function build()
         paintRows() -- only what's on screen: ranking every spot at each notch made scrolling stutter
     end)
 
-    emptyText = f:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+    emptyText = f:CreateFontString(nil, "OVERLAY", ns.skin.font("disable"))
     emptyText:SetPoint("TOP", 0, -TOP - 30)
     emptyText:SetWidth(W - 120)
 
-    f.footer = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    f.footer = f:CreateFontString(nil, "OVERLAY", ns.skin.font("dim"))
     f.footer:SetPoint("BOTTOMLEFT", 14, 12)
     f.footer:SetWidth(W - 28)
     f.footer:SetJustifyH("LEFT")
@@ -1317,6 +1419,8 @@ SlashCmdList.FARMFOREVER = function(msg)
         ns.db.settings.vendorOnly = not ns.db.settings.vendorOnly
         ns.prices.forget()
         ns.print(ns.db.settings.vendorOnly and "counting vendor prices only." or "counting auction house prices.")
+    elseif cmd == "theme" and (arg == "modern" or arg == "classic") then
+        ns.setTheme(arg)
     elseif cmd == "unhide" then
         ns.print(("%d hidden spots are back in the list."):format(ns.unhideAll()))
     elseif cmd == "compact" then
@@ -1355,7 +1459,7 @@ SlashCmdList.FARMFOREVER = function(msg)
     elseif cmd == "go" or cmd == "best" then
         ns.goBest()
     elseif cmd == "help" then
-        ns.print("/ff opens the window. /ff check: what works on this game client. /ff export and /ff import: swap data as a code. /ff minimap: show or hide the minimap button. /ff go: route to your best farm spot (with TomTom's arrow when installed). /ff settings: all the options. /ff elites: include elite mobs or leave them out. /ff goal <gold>: a gold goal for the day on the overlay (0 for none). /ff compact: shrink the overlay to one line. /ff unhide: bring back the spots you hid. /ff overlay: show or hide the overlay. /ff clickthrough: let clicks go through the overlay (hold Alt to use it). /ff new: start a new session. /ff share on|off: share data with other players. /ff vendor: switch between auction house and vendor prices. /ff overhead <seconds>: time per kill spent looting and walking (now " .. ns.db.settings.overhead .. ").")
+        ns.print("/ff opens the window. /ff check: what works on this game client. /ff export and /ff import: swap data as a code. /ff minimap: show or hide the minimap button. /ff go: route to your best farm spot (with TomTom's arrow when installed). /ff settings: all the options. /ff elites: include elite mobs or leave them out. /ff goal <gold>: a gold goal for the day on the overlay (0 for none). /ff compact: shrink the overlay to one line. /ff unhide: bring back the spots you hid. /ff theme modern|classic: how the windows look. /ff overlay: show or hide the overlay. /ff clickthrough: let clicks go through the overlay (hold Alt to use it). /ff new: start a new session. /ff share on|off: share data with other players. /ff vendor: switch between auction house and vendor prices. /ff overhead <seconds>: time per kill spent looting and walking (now " .. ns.db.settings.overhead .. ").")
     else
         FarmForever_Toggle()
     end
@@ -1405,6 +1509,16 @@ function ns.announceFound(rows)
             return r
         end
     end
+end
+
+-- setTheme switches between the modern and the classic look. Windows are drawn once, so the
+-- interface reloads to draw them again.
+function ns.setTheme(theme)
+    if theme ~= "modern" and theme ~= "classic" then return end
+    if ns.db.settings.theme == theme then return end
+    ns.db.settings.theme = theme
+    ns.print(theme .. " look chosen: reloading the interface to draw it.")
+    if ReloadUI then ReloadUI() end
 end
 
 function ns.loaded()

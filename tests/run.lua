@@ -1125,7 +1125,9 @@ test("gathering: nodes counted, shared, ranked, and skill checked", function()
     for _, row in ipairs(rows) do by[row.key] = row end
     check(by["1429:4:6"] and by["1429:4:6"].you and by["1429:4:6"].names[1] == "Peacebloom", "your herb spot ranked with what you made")
     check(by["1429:7:7"] and by["1429:7:7"].theory > 0 and not by["1429:7:7"].you, "a database spot nobody gathered has a should-make figure")
-    check(near(by["1429:7:7"].theory, 1.5 * 12 * 90, 1), "90 nodes an hour at 1.5 x 12c: " .. by["1429:7:7"].theory)
+    -- 12 nodes back every 5 minutes are 144 an hour, and close enough together to take them all.
+    local fit = 3600 / G.nodeSeconds(12, G.cellYards(1429), ns.calc.speed())
+    check(fit > 100 and fit <= 144 and near(by["1429:7:7"].theory, 1.5 * 12 * fit, 1), ("about %d nodes an hour at 1.5 x 12c: %d"):format(fit, by["1429:7:7"].theory))
     check(not by["1429:8:8"], "Liferoot needs 150 Herbalism: hidden")
     rows = G.spots(ns.db, ns.char, s, ns.price, { showUnsafe = true })
     for _, row in ipairs(rows) do by[row.key] = row end
@@ -1150,6 +1152,107 @@ test("gathering: nodes counted, shared, ranked, and skill checked", function()
     for _, row in ipairs(rows) do by[row.key] = row end
     check(near(by["1429:9:9"].theory, 1.5 * 12 * 4, 0.5), "capped by respawn: " .. by["1429:9:9"].theory)
     ns.data = nil
+end)
+
+test("loops: an hour is filled with the spot, then the best of the spots around it", function()
+    local W, ns = fresh()
+    local C = ns.calc
+    -- The spot takes 20 minutes of the hour; the better neighbour goes in whole, the other half.
+    local gold, used, filled = C.loop({ key = "a", time = 1200, gold = 100 },
+        { { key = "slow", time = 2400, gold = 240 }, { key = "good", time = 1200, gold = 300 } })
+    check(near(gold, 100 + 300 + 120, 0.01) and near(filled, 3600, 0.01), "100 + 300 + half of 240: " .. gold)
+    check(#used == 3 and used[2].key == "good" and used[2].share == 1 and near(used[3].share, 0.5), "best gold a second first")
+    gold, used = C.loop({ key = "a", time = 7200, gold = 100 }, { { key = "b", time = 60, gold = 999 } })
+    check(near(gold, 50) and #used == 1, "a spot that fills the hour takes nothing in")
+
+    -- Mobs: three thin spots side by side, an elite one next to them, and a dense one far off.
+    W.items[4306] = { name = "Silk Cloth", quality = 1, sell = 150 }
+    ns.data = { mobs = {
+        [6001] = { "Rich Boar", 30, 30, 0, 1100, 0, 0, 0, { 4306, 100 } },
+        [6002] = { "Boar", 30, 30, 0, 1100, 0, 0, 0, { 4306, 50 } },
+        [6003] = { "Boar Lord", 30, 30, 1, 4000, 0, 0, 0, { 4306, 100 } } },
+        spots = { { 1429, 2, 2, 0.25, 0.25, { 6001, 4, 600 } },
+                  { 1429, 3, 2, 0.32, 0.25, { 6002, 4, 600 } },
+                  { 1429, 2, 3, 0.25, 0.32, { 6002, 3, 600 } },
+                  { 1429, 1, 2, 0.18, 0.25, { 6003, 6, 600 } },
+                  { 1429, 6, 6, 0.65, 0.65, { 6002, 30, 120 } } } }
+    local s = ns.stats()
+    local by = {}
+    for _, row in ipairs(ns.rank.spots(ns.db, ns.char, s, ns.price, { showUnsafe = true })) do by[row.key] = row end
+    local a, b, c, dense = by["1429:2:2"], by["1429:3:2"], by["1429:2:3"], by["1429:6:6"]
+    check(a and a.loop and #a.loop == 3, "the best thin spot is a loop of three: " .. tostring(a and a.loop and #a.loop))
+    check(near(a.alone, 24 * 150, 1), "on its own: 4 boars every 10 minutes, 24 kills an hour: " .. tostring(a.alone))
+    check(a.theory > a.alone * 1.5 and a.theory <= a.alone + b.theory + c.theory + 1,
+        ("the loop beats staying put, and is never more than the three together: %d against %d"):format(a.theory, a.alone))
+    check(a.expected == a.theory, "nobody has farmed it: the loop is what's expected")
+    check(b.partOf == a.key and c.partOf == a.key and not b.loop and not c.loop, "the two around it are part of that loop, with their own figures")
+    check(near(b.theory, 24 * 75, 1), "and keep what they make alone: " .. b.theory)
+    for _, u in ipairs(a.loop) do check(u.key ~= "1429:1:2", "the elite spot next door isn't taken in") end
+    check(not dense.loop and not dense.partOf and dense.cell.time >= 3600, "a spot that keeps you busy all hour isn't a loop")
+    -- Riding makes the way round shorter, so the loop is worth at least as much.
+    local ridden
+    for _, row in ipairs(ns.rank.spots(ns.db, ns.char, s, ns.price, { speed = 14 })) do
+        if row.key == a.key then ridden = row end
+    end
+    check(ridden and ridden.theory >= a.theory, "riding: " .. tostring(ridden and ridden.theory) .. " against " .. a.theory)
+    -- The tooltip says what the loop is, and the spots in it say whose they are.
+    GameTooltip.lines = {}
+    ns._ui.spotTooltip(UIParent, a)
+    local said = table.concat(GameTooltip.lines, " / ")
+    check(said:find("Loop: what's here keeps you busy about", 1, true) and said:find("with the 2 spots around it", 1, true)
+        and said:find("staying in this spot", 1, true), "tooltip explains the loop: " .. said)
+    GameTooltip.lines = {}
+    ns._ui.spotTooltip(UIParent, b)
+    check(table.concat(GameTooltip.lines, " / "):find("Part of the loop around", 1, true), "and a spot in it says so")
+
+    -- Gathering: how long a node takes comes from how close together they are.
+    local G = ns.gather
+    check(G.nodeSeconds(nil, 400, 7) == G.SECONDS_PER_NODE, "no node count: the usual guess")
+    check(G.nodeSeconds(16, 400, 7) < G.nodeSeconds(4, 400, 7), "more nodes are closer together")
+    check(G.nodeSeconds(4, 400, 14) < G.nodeSeconds(4, 400, 7), "riding is quicker")
+    check(near(G.nodeSeconds(4, 400, 7), G.GATHER + 0.7124 * 400 * 1.4 / 2 / 7, 0.01), "4 nodes in a 400 yard spot on foot")
+    W.items[765] = { name = "Silverleaf", quality = 1, sell = 12 }
+    ns.data = { objects = { [1617] = { "Silverleaf", "Herbalism", 1, { 765, 100 } }, [2041] = { "Liferoot", "Herbalism", 150, { 3357, 100 } } },
+        items = { [3357] = { "Liferoot", 1, 25, 0 } },
+        nodes = { { 1429, 4, 4, 0.45, 0.45, { 1617, 5, 600 } },
+                  { 1429, 5, 4, 0.55, 0.45, { 1617, 4, 600 } },
+                  { 1429, 6, 4, 0.65, 0.45, { 1617, 3, 600 } },
+                  { 1429, 4, 5, 0.45, 0.55, { 2041, 9, 600 } },      -- beyond your skill
+                  { 1429, 9, 9, 0.95, 0.95, { 1617, 2, 600 } } } }   -- too far away to join
+    s.profs = { Herbalism = 60 }
+    by = {}
+    for _, row in ipairs(G.spots(ns.db, ns.char, s, ns.price, {})) do by[row.key] = row end
+    local h = by["1429:4:4"]
+    check(h and h.loop and #h.loop == 3 and near(h.alone, 1.5 * 12 * 30, 1), "five herbs every 10 minutes are 30 an hour alone, so it's a loop: " .. tostring(h and h.alone))
+    check(near(h.theory, 1.5 * 12 * (30 + 24 + 18), 1), "the loop takes all three spots' herbs: " .. h.theory)
+    check(by["1429:5:4"].partOf == h.key and by["1429:6:4"].partOf == h.key, "two away still joins")
+    check(by["1429:9:9"] and not by["1429:9:9"].loop and not by["1429:9:9"].partOf, "a spot on its own stays on its own")
+    for _, u in ipairs(h.loop) do check(u.key ~= "1429:4:5", "herbs beyond your skill aren't taken in") end
+    GameTooltip.lines = {}
+    ns._ui.spotTooltip(UIParent, h)
+    said = table.concat(GameTooltip.lines, " / ")
+    check(said:find("About 5 nodes are up here at a time", 1, true) and said:find("Loop: ", 1, true), "gathering tooltip gives the nodes and the loop: " .. said)
+    ns.data = nil
+end)
+
+test("you ride as fast as you've been seen riding", function()
+    local W, ns = fresh()
+    check(ns.calc.speed() == ns.calc.WALK, "on foot until you've been seen riding")
+    local mounted, speed = true, 11.2
+    IsMounted = function() return mounted end
+    GetUnitSpeed = function() return speed end
+    ns.noteSpeed()
+    check(ns.calc.speed() == 11.2, "your mount's speed")
+    speed = 7
+    ns.noteSpeed()
+    mounted, speed = false, 40
+    ns.noteSpeed()
+    check(ns.calc.speed() == 11.2, "slower moments, and speed off a mount, don't change it")
+    mounted = true
+    UnitOnTaxi = function() return true end
+    ns.noteSpeed()
+    check(ns.calc.speed() == 11.2, "not flight paths")
+    IsMounted, GetUnitSpeed, UnitOnTaxi = nil, nil, nil
 end)
 
 test("history keeps finished sessions", function()
@@ -1225,12 +1328,19 @@ test("game database: loot tables, mob density and respawns make spots", function
                   { 1429, 7, 7, 0.75, 0.75, { 5003, 10, 300 } },
                   { 1429, 8, 8, 0.85, 0.85, { 5004, 10, 300 } },
                   { 1429, 5, 5, 0.55, 0.55, { 5005, 8, 300 } },
-                  { "Zone2900", 4, 4, 0.45, 0.45, { 5005, 2, 300 } },     -- a zone Forever added, by name
-                  { "Nowhere Isle", 4, 4, 0.45, 0.45, { 5005, 2, 300 } } } }
+                  { "Zone2900", 4, 4, 0.45, 0.45, { 5005, 8, 300 } },     -- a zone Forever added, by name
+                  { "Nowhere Isle", 4, 4, 0.45, 0.45, { 5005, 8, 300 } } } }
     local s = ns.stats()
     local by = {}
     for _, row in ipairs(ns.rank.spots(ns.db, ns.char, s, ns.price, {})) do by[row.key] = row end
-    local dense, sparse = by["1429:2:2"], by["1429:3:3"]
+    local dense = by["1429:2:2"]
+    -- Two ogres aren't a farm: left out unless you ask for places you can't farm.
+    check(not by["1429:3:3"], "a spot with two mobs isn't listed as a farm")
+    local sparse
+    for _, row in ipairs(ns.rank.spots(ns.db, ns.char, s, ns.price, { showUnsafe = true })) do
+        if row.key == "1429:3:3" then sparse = row end
+    end
+    check(sparse and sparse.status == "no" and sparse.why:find("only 2 mobs spawn here", 1, true), "and says why: " .. tostring(sparse and sparse.why))
     check(dense and dense.spawns == 16 and dense.cap == 16 * 12, "16 boars back every 5 minutes: at most 192 kills an hour")
     check(near(dense.walk, 12 * math.sqrt(8 / 16), 0.01), "lots of mobs: less walking " .. tostring(dense and dense.walk))
     check(near(dense.mobs[1].perKill, 75, 0.01), "a kill is worth half a Silk Cloth: " .. tostring(dense and dense.mobs[1].perKill))
@@ -1246,7 +1356,7 @@ test("game database: loot tables, mob density and respawns make spots", function
     check(new and near(new.mobs[1].perKill, ns.calc.coinGuess(30), 0.01), "a mob Forever added: usual coin, unknown drops count nothing yet")
     check(ns.rank.dataMob(5005).extra[1] == 4306 and new.mobs[1].th.ttk > 0, "its Forever drops are known, and its health guessed")
     check(new.spawns == ns.rank.NEW_MOB_SPAWNS and new.mobs[1].rough, "sightings of a new mob count as a few spawns, marked rough: " .. tostring(new.spawns))
-    check(by["2900:4:4"] and by["2900:4:4"].spawns == 2, "a zone named in the database is found on the game's map list")
+    check(by["2900:4:4"] and by["2900:4:4"].spawns == ns.rank.NEW_MOB_SPAWNS, "a zone named in the database is found on the game's map list")
     -- Seen in the game to be friendly: no longer a farm spot.
     W.unit.mouseover = { guid = "Creature-0-1-2-3-5005-0000BBB", level = 30, name = "Forever Raider", cls = "normal", hp = 900 }
     local canAttack = UnitCanAttack
@@ -1260,7 +1370,7 @@ test("game database: loot tables, mob density and respawns make spots", function
     ns.db.notMobs = nil
     local n = 0
     for _, r in pairs(by) do if r.spawns then n = n + 1 end end
-    check(n == 4, "a zone this client doesn't have is left out: " .. n)
+    check(n == 3, "a zone this client doesn't have is left out: " .. n)
     -- The auction house moves the ranking: Silk on the AH at 2g makes the boars worth more.
     local before = dense.theory
     ns.prices.record(4306, 20000, time(), 50)
@@ -1402,6 +1512,24 @@ test("the real game database loads and gives sensible spots", function()
     local rows = ns.rank.spots(ns.db, ns.char, s, ns.price, {})
     local took = os.clock() - t0
     check(#rows > 50, "lots of spots for level 30: " .. #rows)
+    -- Loops hang together: listed at their best spot, and no spot is in two.
+    local rowBy, loops, inLoop, wrong = {}, 0, {}, nil
+    for _, r in ipairs(rows) do rowBy[r.key] = r end
+    for _, r in ipairs(rows) do
+        if r.loop then
+            loops = loops + 1
+            if not (r.loop[1].key == r.key and r.theory > r.alone and r.theory == r.theory) then wrong = wrong or ("figures " .. r.key) end
+            for i, u in ipairs(r.loop) do
+                if i > 1 and u.share >= 0.5 then
+                    if inLoop[u.key] then wrong = wrong or ("twice " .. u.key) end
+                    inLoop[u.key] = true
+                    local n = rowBy[u.key]
+                    if n and (n.loop or n.partOf ~= r.key) then wrong = wrong or ("anchor " .. u.key) end
+                end
+            end
+        end
+    end
+    check(loops > 5 and not wrong, ("%d loops among level 30's spots hang together: %s"):format(loops, tostring(wrong)))
     check(took < 1, "ranked in under a second: " .. took)
     local asked = 0
     ns.rank.spots(ns.db, ns.char, s, ns.price, { trip = function() asked = asked + 1 return 300 end })
@@ -1726,11 +1854,81 @@ end)
 test("settings are in sections", function()
     local _, ns = fresh()
     SlashCmdList.FARMFOREVER("settings")
-    for _, name in ipairs({ "Overlay", "Farming", "Prices", "Alerts", "Sharing", "Your data" }) do
+    for _, name in ipairs({ "Look", "Overlay", "Farming", "Prices", "Alerts", "Sharing", "Your data" }) do
         check(pcall(ns.showSettingsSection, name) and ns.db.settings.settingsTab == name, name)
     end
     ns.showSettingsSection("Nowhere")
-    check(ns.db.settings.settingsTab == "Overlay", "an unknown section falls back")
+    check(ns.db.settings.settingsTab == "Look", "an unknown section falls back")
+end)
+
+test("a spot players have really farmed counts, however few mobs the database knows", function()
+    local W, ns = fresh()
+    ns.data = { items = {}, objects = {}, nodes = {}, mobs = { [5002] = { "Lone Ogre", 30, 30, 0, 1100, 100, 300, 0, {} } },
+        spots = { { 1429, 3, 3, 0.35, 0.35, { 5002, 2, 300 } } } }
+    local function status()
+        for _, row in ipairs(ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, { showUnsafe = true })) do
+            if row.key == "1429:3:3" then return row.status, row.why end
+        end
+    end
+    check(status() == "no", "two mobs, nobody farmed it: not a farm")
+    ns.share.decode("Far-R", "M|5002|30|28|WARRIOR|1429|3|3|40|600|1800|4000|0|30|30|normal|1100|Lone Ogre")
+    check(status() == "ok", "40 kills by a player like you: it can be farmed: " .. tostring(select(2, status())))
+end)
+
+test("a mob only seen in passing isn't called a safe farm", function()
+    local W, ns = fresh()
+    target(W, MOB, 30)
+    local row = ns.rank.spots(ns.db, ns.char, ns.stats(), ns.price, {})[1]
+    check(row and row.status == "risky" and row.why:find("seen in passing", 1, true), "risky until someone farms it: " .. tostring(row and row.why))
+end)
+
+test("the Gathering tab says what skill a spot needs, and shows other skills", function()
+    local W, ns = fresh()
+    ns.data = { items = {}, mobs = {}, spots = {},
+        objects = { [1731] = { "Copper Vein", "Mining", 1, {} }, [1732] = { "Tin Vein", "Mining", 65, {} } },
+        nodes = { { 1429, 2, 2, 0.25, 0.25, { 1731, 6, 300 } }, { 1429, 6, 6, 0.65, 0.65, { 1732, 6, 300 } } } }
+    W.items[2770] = { name = "Copper Ore", quality = 1, sell = 5 }
+    ns.data.objects[1731][4] = { 2770, 100 }
+    ns.data.objects[1732][4] = { 2770, 100 }
+    ns.char.stats.profs = { Mining = 40 }
+    ns.readStats = function() return ns.char.stats end
+    ns.db.settings.tab = "gather"
+    SlashCmdList.FARMFOREVER("")
+    local keys = {}
+    for _, r in ipairs(ns._ui.rows()) do keys[r.key] = r end
+    check(keys["1429:2:2"] and keys["1429:2:2"].needs.Mining == 1 and not keys["1429:6:6"], "at 40 Mining: copper, not tin")
+    ns.setViewSkill(75)
+    keys = {}
+    for _, r in ipairs(ns._ui.rows()) do keys[r.key] = r end
+    check(keys["1429:6:6"] and keys["1429:6:6"].needs.Mining == 65 and keys["1429:6:6"].status == "ok", "at skill 75 tin opens up")
+    check(ns.cardList()[3][1] == "Showing skill 75", "and the card says it's imagined: " .. tostring(ns.cardList()[3][1]))
+    ns.setViewSkill(nil)
+    check(#ns._ui.rows() == 1, "Mine goes back")
+end)
+
+test("the overlay's rows can be switched off, and the classic look still opens", function()
+    local W, ns = fresh()
+    ns.char.session = { start = time() - 1800, last = time(), kills = 10, combat = 100, coin = 100000, items = {}, mobs = {} }
+    ns.char.history = { { start = time() - 7200, sec = 1200, kills = 20, value = 50000, items = {}, coin = 50000 } }
+    C_Container = { GetContainerNumFreeSlots = function(bag) return bag == 0 and 9 or 0 end }
+    local function has(kind)
+        for _, r in ipairs((ns.overlayRows())) do if r.kind == kind then return true end end
+        return false
+    end
+    check(has("split") and has("today") and has("pace") and has("foot"), "all there to start with")
+    for _, key in ipairs({ "ovSplit", "ovToday", "ovPace", "ovBags", "ovPriceAge" }) do ns.db.settings[key] = false end
+    check(not has("split") and not has("today") and not has("pace") and not has("foot") and has("gained"), "each can go; what you gained stays")
+    C_Container = nil
+    package.loaded.wow = nil
+    FarmForeverDB = { schema = 1, settings = { theme = "classic" } }
+    local W2 = require("wow")
+    W2.warrior()
+    local ns2 = W2.load("FarmForever")
+    W2.advance(20)
+    check(not ns2.skin.modern() and ns2.skin.font("small") == "GameFontHighlightSmall", "classic uses the game's own fonts")
+    SlashCmdList.FARMFOREVER("")
+    SlashCmdList.FARMFOREVER("settings")
+    check(FarmForeverFrame:IsShown() and FarmForeverSettingsWindow:IsShown(), "window and settings open in the classic look")
 end)
 
 print(("%d checks passed, %d failed"):format(passed, failures))

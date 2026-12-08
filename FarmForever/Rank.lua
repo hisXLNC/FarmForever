@@ -50,6 +50,10 @@ end
 R.DATA_KILLS = 20      -- how many looted kills the loot table counts as, until real loot outweighs it
 R.TYPICAL_SPAWNS = 8   -- spawns in a spot (a 10th of the map each way) the walking time setting is for
 R.MIN_RESPAWN = 60
+R.REACH = 1            -- a mob loop takes in the spots right next to it
+R.SLACK = 0.5          -- mobs of two spots this much of a spot's width apart run together
+R.MIN_SPAWNS = 3       -- fewer mobs than this in a spot isn't a farm: you'd stand waiting for them
+R.PROVEN_KILLS = 20    -- kills counted at a spot that show it can be farmed whatever the database says
 -- Mobs WoW: Forever added come with every place anyone saw one, not real spawn points, so they
 -- count as at most this many in a spot.
 R.NEW_MOB_SPAWNS = 4
@@ -313,6 +317,7 @@ function R.spots(db, char, me, price, opts)
     end
 
     local rows, listed = {}, {}
+    local made, byKey = {}, {} -- every spot worked out, before loops and before any are left out
     for _, s in pairs(spots) do
         local mobs, totalW, items = {}, 0, {}
         -- How many mobs spawn there sets how far you walk between kills.
@@ -374,6 +379,7 @@ function R.spots(db, char, me, price, opts)
         end
         if #mobs > 0 then
             local value, secs, status, why, cap = 0, 0, "ok", nil, nil
+            local safety
             for _, mob in ipairs(mobs) do
                 value, secs = value + mob.w * mob.perKill, secs + mob.w * mob.th.cycle
                 -- A mob that's only an occasional wanderer there doesn't rule the spot out.
@@ -381,16 +387,36 @@ function R.spots(db, char, me, price, opts)
                 -- You can't kill them faster than they come back.
                 if mob.spawns then cap = (cap or 0) + mob.spawns * 3600 / math.max(R.MIN_RESPAWN, mob.respawn) end
             end
+            -- Is there enough here to farm? A mob or two that happen to stand there isn't a farm,
+            -- unless players have really farmed it. Where the database doesn't know the spot
+            -- and nobody has killed anything there, it's only been seen in passing.
+            safety = status -- how dangerous it is, before asking whether there's enough to farm
+            local farmed = 0
+            for _, m in pairs(s.mobs) do farmed = farmed + (m.kills or 0) end
+            if farmed < R.PROVEN_KILLS then
+                if s.spawns and spawned < R.MIN_SPAWNS then
+                    local n = math.max(1, math.floor(spawned + 0.5))
+                    status, why = "no", (n == 1 and "only one mob spawns here" or ("only %d mobs spawn here"):format(n)) .. ", not enough to farm"
+                elseif not s.spawns and farmed == 0 and status == "ok" then
+                    status, why = "risky", "only seen in passing: nobody has farmed here yet"
+                end
+            end
             table.sort(mobs, function(a, b) return a.w > b.w end)
             local busy = 0
             for _ in pairs(s.busy or {}) do busy = busy + 1 end
             for id, q in pairs(items) do items[id] = q / totalW end
             local main, over = R.mainDrops(items, price, trend)
-            local kph = 3600 / (secs / totalW)
+            local cycle = secs / totalW
+            local kph = 3600 / cycle
             local capped = cap and kph > cap
             if capped then kph = cap end
-            local row = { key = s.key, map = s.map, cx = s.cx, cy = s.cy, mobs = mobs, status = status, why = why,
-                theory = kph * value / totalW * R.busyFactor(busy), busy = busy, main = main, over = over, items = items,
+            local perKill = value / totalW * R.busyFactor(busy)
+            local row = { key = s.key, map = s.map, cx = s.cx, cy = s.cy, mobs = mobs, status = status, why = why, safety = safety,
+                theory = kph * perKill, busy = busy, main = main, over = over, items = items,
+                -- For loops: the seconds of an hour it takes to kill all that spawns here in
+                -- that hour, and what that makes. A spot nobody has counted fills the hour.
+                cell = { key = s.key, time = cap and cap * cycle or 3600, gold = (cap or kph) * perKill },
+                up = s.spawns and spawned or nil,
                 guide = guideAt[s.key], kph = kph, cap = cap, capped = capped, spawns = s.spawns and spawned or nil,
                 walk = overhead, mx = s.mx, my = s.my }
             if s.you.farm >= 120 then row.you, row.youTime = s.you.value / s.you.farm * 3600, s.you.farm end
@@ -405,10 +431,18 @@ function R.spots(db, char, me, price, opts)
             row.players = C.median(list)
             -- A spot players discovered: farmed by other FarmForever players, not from a guide.
             row.found = #list > 0 and not row.guide or nil
-            row.expected = C.estimate(row.theory, row.players, playersTime, row.you, row.youTime)
-            if status ~= "no" or opts.showUnsafe then rows[#rows + 1] = row end
+            made[#made + 1], byKey[s.key] = row, row
             listed[s.key] = true
         end
+    end
+    -- Loops: where the mobs come back too slowly to keep you busy, you'd move on to the spots
+    -- around it, so the hour is filled with the best of those too (see Calc's loop). A spot
+    -- joins only when it's no more dangerous for you than the one you started in.
+    C.loops(made, byKey, { reach = R.REACH, slack = R.SLACK, speed = opts.speed or C.speed(), side = opts.side,
+        join = function(a, n) return n.safety ~= "no" and C.ORDER[n.safety] <= C.ORDER[a.safety] end })
+    for _, row in ipairs(made) do
+        row.expected = C.estimate(row.theory, row.players, row.playersTime, row.you, row.youTime)
+        if row.status ~= "no" or opts.showUnsafe then rows[#rows + 1] = row end
     end
     -- Popular spots from guides that nobody using the addon has seen yet: worked out the same way,
     -- from the guide's mobs and drops.

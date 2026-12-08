@@ -191,6 +191,108 @@ function C.estimate(theory, players, playersTime, you, youTime)
     return sum / w
 end
 
+-- loop works out what an hour makes when a spot can't keep you busy on its own, because its
+-- mobs or nodes come back too slowly, and you take in the spots around it too.
+--
+-- Each spot is { key, time, gold }: the seconds of an hour it takes to kill or gather all it
+-- gives in that hour, and the gold that makes. The hour goes to the spot itself first, then to
+-- the others, best gold a second first, until it's full. It returns the gold, the spots used
+-- ({ key, share }), and the seconds of the hour that got filled.
+function C.loop(anchor, others)
+    local left, gold, used = 3600, 0, {}
+    local function take(c)
+        if left <= 0 or not c.time or c.time <= 0 or not c.gold or c.gold <= 0 then return end
+        local share = math.min(1, left / c.time)
+        gold, left = gold + c.gold * share, left - c.time * share
+        used[#used + 1] = { key = c.key, share = share, gold = c.gold * share }
+    end
+    take(anchor)
+    table.sort(others, function(a, b)
+        local ra, rb = a.gold / a.time, b.gold / b.time
+        if ra ~= rb then return ra > rb end
+        return tostring(a.key) < tostring(b.key)
+    end)
+    for _, c in ipairs(others) do
+        if left <= 1 then break end
+        take(c)
+    end
+    return gold, used, 3600 - left
+end
+
+C.WALK = 7            -- yards a second on foot
+C.TERRAIN = 1.4       -- how much longer the way is than a straight line
+C.ZONE_YARDS = 4500   -- a zone's width, when the game won't say
+C.LOOP_GAIN = 1.05    -- a loop has to beat staying put by this much to be worth showing
+
+-- mapYards is how big a zone is, in yards across and down.
+function C.mapYards(map)
+    local w, h
+    if C_Map and C_Map.GetMapWorldSize then w, h = ns.call(C_Map.GetMapWorldSize, map) end
+    if type(w) ~= "number" or w < 500 or w > 30000 then w = C.ZONE_YARDS end
+    if type(h) ~= "number" or h < 300 or h > 30000 then h = w * 2 / 3 end
+    return w, h
+end
+
+-- speed is how fast you get from spot to spot: as fast as you've been seen riding (Track
+-- keeps that), or on foot until then.
+function C.speed()
+    return ns.char and ns.char.rideSpeed or C.WALK
+end
+
+-- loops turns spots that can't fill an hour on their own into loops with the spots around
+-- them. rows are the spots (each with .cell, .theory, .cap, .up, .status), byKey finds them,
+-- and o says how: reach (how many spots away to look), slack (how much of a spot's width
+-- between two spots costs nothing, because what's in them runs together), speed, and
+-- join(anchor, other), which says whether a spot may join.
+--
+-- The best spots go first, a loop is listed at the best spot in it, and a spot belongs to
+-- one loop only, so two rows never count the same mobs or nodes. A looped row gets .loop (the spots used), .alone (what it makes on its
+-- own) and the loop's gold as .theory; the spots it took in get .partOf.
+function C.loops(rows, byKey, o)
+    local order = {}
+    for i, r in ipairs(rows) do order[i] = r end
+    table.sort(order, function(a, b)
+        if a.theory ~= b.theory then return a.theory > b.theory end
+        return a.key < b.key
+    end)
+    local claimed = {}
+    for _, row in ipairs(order) do
+        if not claimed[row.key] and row.cap and row.status ~= "no" and row.cell.time < 3600 then
+            local w, h = C.mapYards(row.map)
+            if o.side then w, h = o.side * ns.GRID, o.side * ns.GRID end
+            local side = math.sqrt(w * h) / ns.GRID
+            local ax, ay = row.mx or row.x or (row.cx + 0.5) / ns.GRID, row.my or row.y or (row.cy + 0.5) / ns.GRID
+            local others = {}
+            for dx = -o.reach, o.reach do
+                for dy = -o.reach, o.reach do
+                    local n = (dx ~= 0 or dy ~= 0) and byKey[ns.spotKey(row.map, row.cx + dx, row.cy + dy)]
+                    -- Only spots no better than this one: a loop is listed at its best spot.
+                    if n and not claimed[n.key] and n.theory <= row.theory and o.join(row, n) then
+                        local bx, by = n.mx or n.x or (n.cx + 0.5) / ns.GRID, n.my or n.y or (n.cy + 0.5) / ns.GRID
+                        local yards = math.sqrt(((ax - bx) * w) ^ 2 + ((ay - by) * h) ^ 2)
+                        -- Each time round costs the trip there; you go round as often as
+                        -- things come back.
+                        local laps = (n.cap and n.up and n.up > 0) and n.cap / n.up or 0
+                        local hop = math.max(0, yards - side * o.slack) * C.TERRAIN / o.speed
+                        others[#others + 1] = { key = n.key, time = n.cell.time + laps * hop, gold = n.cell.gold }
+                    end
+                end
+            end
+            local gold, used = C.loop(row.cell, others)
+            if #used > 1 and gold > row.theory * C.LOOP_GAIN then
+                row.alone, row.theory, row.loop = row.theory, gold, used
+                claimed[row.key] = row.key
+                for i = 2, #used do
+                    if used[i].share >= 0.5 then claimed[used[i].key] = row.key end
+                end
+            end
+        end
+    end
+    for key, anchor in pairs(claimed) do
+        if key ~= anchor then byKey[key].partOf = anchor end
+    end
+end
+
 function C.median(list)
     if #list == 0 then return nil end
     table.sort(list)

@@ -99,7 +99,8 @@ function ns.initDB()
             autoScan = true, overlay = true, overlayLocked = false, overlayScale = 1, overlayAlpha = 0.55,
             overlayOpacity = 1, overlayClickThrough = false, overlayCompact = false, goalGold = 0,
             priceStaleDays = 3, thinWarn = true, bagWarn = true, recap = false, safeOnly = false, zoneOnly = false,
-            starredOnly = false, placesRange = "all", placesKeep = 30, placesKeepStep = 5, elites = false,
+            starredOnly = false, placesRange = "all", theme = "modern",
+            ovToday = true, ovSplit = true, ovPace = true, ovSpot = true, ovBetter = true, ovBags = true, ovPriceAge = true, placesKeep = 30, placesKeepStep = 5, elites = false,
             suggest = true, minimapButton = true, minimapAngle = 200, announce = true, overlayDrops = true },
     })
     ns.db = FarmForeverDB
@@ -218,6 +219,158 @@ frame:SetScript("OnEvent", function(_, event, ...)
         if not ok then geterrorhandler()(err) end  -- report it, but keep the other handlers going
     end
 end)
+
+-- Skin: how the window, the settings and the overlay are drawn. "modern" is flat and dark,
+-- drawn from plain textures; "classic" uses the game's own frames, buttons and fonts. It's
+-- picked in Settings, and read when a window is first built, so changing it reloads the UI.
+local SK = {}
+ns.skin = SK
+
+function SK.modern() return not (ns.db and ns.db.settings.theme == "classic") end
+
+-- Each kind of text: the game font it is in classic, and its size and colour in modern.
+local FONTS = {
+    normal = { "GameFontHighlight", 12.5, 0.92, 0.92, 0.9 }, small = { "GameFontHighlightSmall", 11.5, 0.92, 0.92, 0.9 },
+    dim = { "GameFontDisableSmall", 11.5, 0.6, 0.6, 0.62 }, disable = { "GameFontDisable", 12.5, 0.6, 0.6, 0.62 },
+    gold = { "GameFontNormal", 12.5, 1, 0.82, 0 }, goldSmall = { "GameFontNormalSmall", 11.5, 0.72, 0.72, 0.74 },
+    large = { "GameFontNormalLarge", 16, 1, 0.82, 0 }, huge = { "GameFontNormalHuge", 19, 1, 1, 1 },
+}
+local made = {}
+function SK.font(kind)
+    local d = FONTS[kind] or FONTS.normal
+    if not SK.modern() or not CreateFont then return d[1] end
+    local name = "FarmForeverFont_" .. kind
+    if made[kind] == nil then
+        made[kind] = pcall(function()
+            local f = CreateFont(name)
+            f:CopyFontObject(_G[d[1]])
+            f:SetFont("Fonts\\ARIALN.TTF", d[2], "")
+            if not f:GetFont() then f:CopyFontObject(_G[d[1]]) end -- a client without that font file
+            f:SetTextColor(d[3], d[4], d[5])
+            f:SetShadowOffset(1, -1)
+            f:SetShadowColor(0, 0, 0, 0.9)
+        end) and _G[name] ~= nil
+    end
+    return made[kind] and name or d[1]
+end
+
+-- border draws a one-pixel edge around a frame.
+function SK.border(f, r, g, b, a)
+    for _, e in ipairs({ { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
+        local t = f:CreateTexture(nil, "BORDER")
+        t:SetColorTexture(r or 1, g or 1, b or 1, a or 0.14)
+        t:SetPoint(e[1])
+        t:SetPoint(e[2])
+        if e[3] then t:SetHeight(1) else t:SetWidth(1) end
+    end
+end
+
+-- window makes a top-level window with a title and a way to close it.
+function SK.window(name, title)
+    local f
+    if SK.modern() then
+        f = CreateFrame("Frame", name, UIParent)
+        local bg = f:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints()
+        bg:SetColorTexture(0.055, 0.06, 0.075, 0.97)
+        SK.border(f)
+        local bar = f:CreateTexture(nil, "BORDER")
+        bar:SetPoint("TOPLEFT", 1, -1)
+        bar:SetPoint("TOPRIGHT", -1, -1)
+        bar:SetHeight(25)
+        bar:SetColorTexture(1, 1, 1, 0.05)
+        local t = f:CreateFontString(nil, "OVERLAY", SK.font("gold"))
+        t:SetPoint("TOPLEFT", 12, -7)
+        t:SetText(title)
+        f.titleText = t
+        local x = SK.button(f)
+        x:SetSize(24, 20)
+        x:SetPoint("TOPRIGHT", -4, -4)
+        x:SetText("x")
+        x:SetScript("OnClick", function() f:Hide() end)
+        return f
+    end
+    local ok
+    ok, f = pcall(CreateFrame, "Frame", name, UIParent, "BasicFrameTemplateWithInset")
+    if not ok then f = CreateFrame("Frame", name, UIParent, "BackdropTemplate") end
+    if f.TitleText then
+        f.TitleText:SetText(title)
+    else
+        local t = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        t:SetPoint("TOP", 0, -12)
+        t:SetText(title)
+        f.titleText = t
+        if f.SetBackdrop then
+            f:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background", edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+                tile = true, tileSize = 32, edgeSize = 32, insets = { left = 8, right = 8, top = 8, bottom = 8 } })
+        end
+    end
+    return f
+end
+
+-- button: flat with a gold underline when it's the active one (a tab), or the game's own.
+function SK.button(parent)
+    if not SK.modern() then return CreateFrame("Button", nil, parent, "UIPanelButtonTemplate") end
+    local b = CreateFrame("Button", nil, parent)
+    b.bg = b:CreateTexture(nil, "BACKGROUND")
+    b.bg:SetAllPoints()
+    b.bg:SetColorTexture(1, 1, 1, 0.07)
+    local hl = b:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints()
+    hl:SetColorTexture(1, 1, 1, 0.1)
+    b.line = b:CreateTexture(nil, "ARTWORK")
+    b.line:SetPoint("BOTTOMLEFT")
+    b.line:SetPoint("BOTTOMRIGHT")
+    b.line:SetHeight(2)
+    b.line:SetColorTexture(1, 0.82, 0, 1)
+    b.line:Hide()
+    local fs = b:CreateFontString(nil, "OVERLAY", SK.font("small"))
+    fs:SetPoint("CENTER")
+    b:SetFontString(fs)
+    return b
+end
+
+-- active marks a button as the one that's chosen.
+function SK.active(b, on)
+    if rawget(b, "line") then
+        b.line:SetShown(on and true or false)
+        b.bg:SetColorTexture(1, 1, 1, on and 0.15 or 0.07)
+    elseif on then
+        b:LockHighlight()
+    else
+        b:UnlockHighlight()
+    end
+end
+
+function SK.check(parent)
+    if not SK.modern() then return CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate") end
+    local c = CreateFrame("CheckButton", nil, parent)
+    local box = c:CreateTexture(nil, "BACKGROUND")
+    box:SetPoint("CENTER")
+    box:SetSize(14, 14)
+    box:SetColorTexture(1, 1, 1, 0.12)
+    local hl = c:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetPoint("CENTER")
+    hl:SetSize(14, 14)
+    hl:SetColorTexture(1, 1, 1, 0.12)
+    local tick = c:CreateTexture(nil, "ARTWORK")
+    tick:SetPoint("CENTER")
+    tick:SetSize(8, 8)
+    tick:SetColorTexture(1, 0.82, 0, 1)
+    c:SetCheckedTexture(tick)
+    return c
+end
+
+function SK.edit(parent)
+    if not SK.modern() then return CreateFrame("EditBox", nil, parent, "InputBoxTemplate") end
+    local e = CreateFrame("EditBox", nil, parent)
+    local bg = e:CreateTexture(nil, "BACKGROUND")
+    bg:SetPoint("TOPLEFT", -5, 2)
+    bg:SetPoint("BOTTOMRIGHT", 3, -2)
+    bg:SetColorTexture(1, 1, 1, 0.09)
+    e:SetFontObject(SK.font("small"))
+    return e
+end
 
 ns.on("ADDON_LOADED", function(name)
     if name == ADDON then

@@ -91,7 +91,16 @@ end
 
 function ns.placeNow() return placeWhere or placeHere() end
 
-C_Timer.NewTicker(PLACE_EVERY, function() ns.placeTick() end)
+-- noteSpeed remembers how fast you ride (not flying, not on a flight path), which is how
+-- long the way between spots of a loop takes you.
+function ns.noteSpeed()
+    if not ns.char or not ns.call(IsMounted) then return end
+    if ns.call(UnitOnTaxi, "player") or ns.call(IsFlying) then return end
+    local v = ns.call(GetUnitSpeed, "player")
+    if type(v) == "number" and v > 7.5 and v <= 25 and v > (ns.char.rideSpeed or 0) then ns.char.rideSpeed = v end
+end
+
+C_Timer.NewTicker(PLACE_EVERY, function() ns.placeTick() ns.noteSpeed() end)
 for _, event in ipairs({ "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA" }) do
     ns.on(event, function() ns.placeTick() end)
 end

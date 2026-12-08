@@ -12,7 +12,25 @@ local C = ns.calc
 local G = {}
 ns.gather = G
 
-G.SECONDS_PER_NODE = 40  -- riding to the next node and gathering it
+G.SECONDS_PER_NODE = 40  -- riding to the next node and gathering it, where the node count isn't known
+G.GATHER = 10            -- seconds at a node: gathering it, looting, and getting going again
+G.REACH = 2              -- how many spots away a gathering loop takes in
+G.SLACK = 1              -- nodes of spots next to each other run together
+
+-- cellYards is how wide a spot is (a tenth of the map each way), in yards.
+function G.cellYards(map)
+    local w, h = C.mapYards(map)
+    return math.sqrt(w * h) / ns.GRID
+end
+
+-- nodeSeconds is how long a node takes, travel included, when count of them are up in a spot
+-- side yards wide: nodes scattered over it are about 0.71 x side / sqrt(count) apart along the
+-- shortest way round them all.
+function G.nodeSeconds(count, side, speed)
+    if not count or count <= 0 then return G.SECONDS_PER_NODE end
+    local t = G.GATHER + 0.7124 * side * C.TERRAIN / math.sqrt(count) / speed
+    return math.max(12, math.min(120, t))
+end
 G.PER_LOOT = 1.5         -- a herb or ore drop is 1-2 (sometimes more) of the item
 
 function ns.objectOf(guid)
@@ -180,6 +198,8 @@ function G.spots(db, char, me, price, opts)
     end
 
     local rows = {}
+    local made, byKey = {}, {}
+    local speed = opts.speed or C.speed()
     for _, s in pairs(spots) do
         -- What a node there is worth: from what was gathered, else from the database's loot.
         local perNode, items = {}, {}
@@ -200,13 +220,21 @@ function G.spots(db, char, me, price, opts)
         for id, per in pairs(perNode) do value = value + per * price(id) end
         local row = { key = s.key, map = s.map, cx = s.cx, cy = s.cy, x = s.mx, y = s.my, gather = true, mobs = {} }
         -- Should make: nodes an hour times a node's worth.
-        local perHour = 3600 / G.SECONDS_PER_NODE
+        -- How long a node takes depends on how close together they are; how many you get in
+        -- an hour can't beat how fast they come back.
+        local secs, cap, up = G.SECONDS_PER_NODE, nil, 0
         if s.spawns then
-            local cap = 0
-            for _, sp in ipairs(s.spawns) do cap = cap + sp.count * 3600 / math.max(60, sp.respawn) end
-            perHour = math.min(perHour, cap)
+            cap = 0
+            for _, sp in ipairs(s.spawns) do
+                cap, up = cap + sp.count * 3600 / math.max(60, sp.respawn), up + sp.count
+            end
+            secs = G.nodeSeconds(up, opts.side or G.cellYards(s.map), speed)
         end
+        local perHour = 3600 / secs
+        if cap then perHour = math.min(perHour, cap) end
         row.theory = value * perHour
+        row.up, row.cap, row.secs, row.perHour = s.spawns and up or nil, cap, secs, perHour
+        row.cell = { key = s.key, time = cap and cap * secs or 3600, gold = (cap or perHour) * value }
         if s.you.farm >= 120 then row.you, row.youTime = s.you.value / s.you.farm * 3600, s.you.farm end
         local list, playersTime = {}, 0
         for _, p in pairs(s.players) do
@@ -229,8 +257,24 @@ function G.spots(db, char, me, price, opts)
                 if C.ORDER[st] > C.ORDER[row.status] then row.status, row.why = st, why end
             end
         end
+        -- The most skill any node here needs, by profession.
+        row.needs = {}
+        for _, obj in ipairs(objs) do
+            local o = data and data.objects and data.objects[obj]
+            if o and o[2] then row.needs[o[2]] = math.max(row.needs[o[2]] or 0, o[3] or 0) end
+        end
         row.names, row.title = names, names[1]
         row.main = ns.rank.mainDrops(perNode, price, ns.prices.trend)
+        row.playersTime = playersTime
+        made[#made + 1], byKey[s.key] = row, row
+    end
+    -- Loops: a spot's nodes rarely keep you busy for an hour, so the hour is filled with the
+    -- best of the spots around it that you have the skill for (see Calc's loop). A spot two
+    -- away costs the ride across the one between, each time round.
+    C.loops(made, byKey, { reach = G.REACH, slack = G.SLACK, speed = speed, side = opts.side,
+        join = function(a, n) return n.status ~= "no" and C.ORDER[n.status] <= C.ORDER[a.status] end })
+    for _, row in ipairs(made) do
+        row.expected = C.estimate(row.theory, row.players, row.playersTime, row.you, row.youTime)
         if row.expected and row.expected > 0 and (row.status ~= "no" or opts.showUnsafe) then rows[#rows + 1] = row end
     end
     table.sort(rows, function(a, b)

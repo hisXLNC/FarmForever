@@ -172,6 +172,7 @@ function ns.overlayRows()
         end
     end
     local s = ns.session()
+    local st = ns.db.settings
     local rate, clock
     -- What you've gained: coin, and items at what they sell for now, so it's approximate (~).
     if s then
@@ -181,13 +182,13 @@ function ns.overlayRows()
         add("Gained", GOLD .. "~" .. C.money(value) .. "|r" .. DIM .. " · " .. C.money(rate) .. " an hour|r", nil, "gained")
         -- Drawn large: what you've gained on the left, the rate on the right.
         rows[#rows].big = { GOLD .. "~" .. C.money(value) .. "|r", GOLD .. C.money(rate) .. "|r" .. DIM .. "/h|r" }
-        add(nil, DIM .. C.money(coin) .. " coin + ~" .. C.money(items) .. " items|r", nil, "split")
+        if st.ovSplit ~= false then add(nil, DIM .. C.money(coin) .. " coin + ~" .. C.money(items) .. " items|r", nil, "split") end
         local today = gainedToday(s)
-        if today > value + 0.5 then add("Today", GOLD .. "~" .. C.money(today) .. "|r", nil, "today") end
+        if st.ovToday ~= false and today > value + 0.5 then add("Today", GOLD .. "~" .. C.money(today) .. "|r", nil, "today") end
     else
-        add("", DIM .. "Kill and loot something to start a session.|r", nil, "start")
+        add(nil, DIM .. "Kill and loot something to start a session.|r", nil, "start")
         local today = gainedToday(nil)
-        if today > 0 then add("Today", GOLD .. "~" .. C.money(today) .. "|r", nil, "today") end
+        if st.ovToday ~= false and today > 0 then add("Today", GOLD .. "~" .. C.money(today) .. "|r", nil, "today") end
     end
     -- Your gold goal for the day, when you've set one: how far along, and how long at this rate.
     local goal = (ns.db.settings.goalGold or 0) * 10000
@@ -204,7 +205,7 @@ function ns.overlayRows()
     end
     sep()
     -- How fast you're killing, against how fast you could.
-    if s then
+    if s and st.ovPace ~= false then
         local ttk = s.kills > 0 and s.combat / s.kills
         local should = here and here.mobs[1] and here.mobs[1].th.ttk
         local pace = ("%d kills"):format(s.kills)
@@ -226,14 +227,14 @@ function ns.overlayRows()
             local pct = math.floor(math.abs(diff) + 0.5)
             text = ("%s%d%% %s|r its %s/h"):format(color, pct, diff >= 0 and "above" or "below", C.money(here.expected))
         end
-        add("Spot", text, nil, "spot")
+        if st.ovSpot ~= false then add("Spot", text, nil, "spot") end
         if here.status ~= "ok" then
             add("", (here.status == "no" and BAD .. "Farming here is ineffective: " or WARN .. "Careful: ") .. (here.why or "") .. "|r", nil, "warn")
         end
     end
     -- A better place you can farm, if one makes at least a fifth more.
     local mine = here and here.expected or 0
-    for _, row in ipairs(ranked()) do
+    for _, row in ipairs(st.ovBetter ~= false and ranked() or {}) do
         if row.status ~= "no" and row.key ~= (here and here.key) and not (ns.char.hidden and ns.char.hidden[row.key]) then
             if row.expected > mine * 1.2 and row.expected > 0 then
                 local x, y = row.x or (row.cx + 0.5) / ns.GRID, row.y or (row.cy + 0.5) / ns.GRID
@@ -268,8 +269,8 @@ function ns.overlayRows()
     end
     if rows[#rows] and rows[#rows].sep then rows[#rows] = nil end
     -- Last: room left in your bags, and how old your auction prices are.
-    local free = ns.bagsFree and ns.bagsFree()
-    local scanned = not ns.db.settings.vendorOnly and ns.prices.book().scanned
+    local free = st.ovBags ~= false and ns.bagsFree and ns.bagsFree()
+    local scanned = st.ovPriceAge ~= false and not st.vendorOnly and ns.prices.book().scanned
     if free or scanned then
         sep()
         local left = free and ((free <= 3 and WARN or DIM) .. "Bags " .. free .. " free|r") or ""
@@ -343,7 +344,7 @@ function ns.overlayLook()
     local st = ns.db.settings
     o:SetScale(st.overlayScale or 1)
     o:SetAlpha(st.overlayOpacity or 1)
-    o.bg:SetColorTexture(0, 0, 0, st.overlayAlpha or 0.55)
+    if ns.skin.modern() then o.bg:SetColorTexture(0.055, 0.06, 0.075, st.overlayAlpha or 0.55) else o.bg:SetColorTexture(0, 0, 0, st.overlayAlpha or 0.55) end
     o:SetMovable(not st.overlayLocked)
     overlayMouse()
     o:SetShown(st.overlay)
@@ -514,37 +515,38 @@ local function build()
     o:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     o.bg = o:CreateTexture(nil, "BACKGROUND")
     o.bg:SetAllPoints()
-    local title = o:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    if ns.skin.modern() then ns.skin.border(o, 1, 1, 1, 0.1) end
+    local title = o:CreateFontString(nil, "OVERLAY", ns.skin.font("gold"))
     title:SetPoint("TOPLEFT", PAD, -6)
     title:SetText("FarmForever")
     title:SetJustifyH("LEFT")
     title:SetWidth(WIDTH - 2 * PAD - 62)
     title:SetWordWrap(false)
     o.title = title
-    o.mid = o:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    o.mid = o:CreateFontString(nil, "OVERLAY", ns.skin.font("normal"))
     o.mid:SetPoint("TOP", 20, -6)
-    o.big = { o:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge"), o:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge") }
+    o.big = { o:CreateFontString(nil, "OVERLAY", ns.skin.font("large")), o:CreateFontString(nil, "OVERLAY", ns.skin.font("large")) }
     o.goalBack = o:CreateTexture(nil, "ARTWORK")
     o.goalBack:SetColorTexture(1, 1, 1, 0.12)
     o.goalFill = o:CreateTexture(nil, "OVERLAY")
     o.goalFill:SetColorTexture(1, 0.82, 0, 0.9)
-    o.clock = o:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    o.clock = o:CreateFontString(nil, "OVERLAY", ns.skin.font("small"))
     o.clock:SetPoint("TOPRIGHT", -PAD, -8)
     o.rows = {}
     for i = 1, MAX_ROWS do
         local r = { cols = {} }
-        r.label = o:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        r.label = o:CreateFontString(nil, "OVERLAY", ns.skin.font("dim"))
         r.label:SetJustifyH("LEFT")
-        r.text = o:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.text = o:CreateFontString(nil, "OVERLAY", ns.skin.font("small"))
         r.text:SetJustifyH("LEFT")
         r.text:SetWordWrap(false)
         for k = 1, #COLS do
-            local c = o:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            local c = o:CreateFontString(nil, "OVERLAY", ns.skin.font("small"))
             c:SetJustifyH("RIGHT")
             c:SetWidth(COLS[k].width)
             r.cols[k] = c
         end
-        r.right = o:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.right = o:CreateFontString(nil, "OVERLAY", ns.skin.font("small"))
         r.right:SetJustifyH("RIGHT")
         r.line = o:CreateTexture(nil, "ARTWORK")
         r.line:SetHeight(1)
