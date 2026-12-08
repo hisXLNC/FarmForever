@@ -1,0 +1,83 @@
+name: Store
+
+# The shared store: farming data players send in with /ff contribute.
+#
+# A player pastes their code into the "Contribute farming data" issue form. This takes the
+# code out of the issue, puts every entry through the addon's own checks (tools/store.lua),
+# keeps what holds up in store/, builds FarmForever/Store.lua from it, tests the addon with
+# it, commits both to main, and answers and closes the issue. The data then ships with the
+# addon's next release.
+#
+# The issue's text is only ever handled as data: it reaches the tool as a file, never as part
+# of a command.
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: store
+  cancel-in-progress: false
+
+jobs:
+  take-in:
+    if: contains(github.event.issue.body, 'FarmForever1:c-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NUMBER: ${{ github.event.issue.number }}
+      WHO: ${{ github.event.issue.user.id }}
+      BODY: ${{ github.event.issue.body }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Install Lua 5.1 (the version the game uses)
+        run: sudo apt-get update && sudo apt-get install -y lua5.1
+      - name: Check the code and keep what holds up
+        id: add
+        run: |
+          printf '%s' "$BODY" > "$RUNNER_TEMP/issue.txt"
+          if lua5.1 tools/store.lua add "$WHO" "$RUNNER_TEMP/issue.txt" "$RUNNER_TEMP/result.txt"; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build the addon's copy and test the addon with it
+        if: steps.add.outputs.ok == 'true'
+        run: |
+          lua5.1 tools/store.lua build
+          luac5.1 -p FarmForever/Store.lua
+          lua5.1 tests/run.lua
+      - name: Keep it
+        id: keep
+        if: steps.add.outputs.ok == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add store FarmForever/Store.lua
+          if ! git diff --cached --quiet; then
+            git commit -q -m "Store: farming data from issue #$NUMBER"
+            git push origin HEAD:main
+          fi
+          echo "kept=true" >> "$GITHUB_OUTPUT"
+      - name: Answer the issue
+        if: always()
+        env:
+          KEPT: ${{ steps.keep.outputs.kept }}
+          OK: ${{ steps.add.outputs.ok }}
+        run: |
+          # Taken in, or turned down with the reason; anything else went wrong on our side.
+          if [ "$KEPT" != "true" ] && [ "$OK" != "false" ]; then
+            echo "Something went wrong taking this in, so it hasn't been added yet. A maintainer will have a look." > "$RUNNER_TEMP/result.txt"
+          fi
+          gh issue comment "$NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/result.txt"
+          if [ "$KEPT" = "true" ]; then
+            gh issue close "$NUMBER" --repo "$GITHUB_REPOSITORY" --reason completed
+          elif [ "$OK" = "false" ]; then
+            gh issue close "$NUMBER" --repo "$GITHUB_REPOSITORY" --reason "not planned"
+          fi

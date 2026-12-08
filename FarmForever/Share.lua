@@ -343,8 +343,9 @@ end
 function S.queued() return #queue end
 
 -- What to send: your most farmed records from the last 30 days, and your dungeon runs.
--- With onlyNew, just what changed since you last shared.
-function S.outgoing(onlyNew)
+-- With onlyNew, just what changed since you last shared. With forStore (a code for the shared
+-- store), more of it, and no auction prices: those would be stale by the time they shipped.
+function S.outgoing(onlyNew, forStore)
     local since = onlyNew and (ns.char.sharedAt or 0) or 0
     local s = ns.char.stats or {}
     local recs = {}
@@ -353,7 +354,7 @@ function S.outgoing(onlyNew)
     end
     table.sort(recs, function(a, b) return a.kills > b.kills end)
     local lines = {}
-    for i = 1, math.min(#recs, 40) do
+    for i = 1, math.min(#recs, forStore and 200 or 40) do
         for _, l in ipairs(S.encodeRecord(recs[i], s.class, ns.db.mobs[recs[i].npc])) do lines[#lines + 1] = l end
     end
     -- Mobs you saw (on your own, not heard from others), newest first, at most 60.
@@ -366,7 +367,7 @@ function S.outgoing(onlyNew)
         end
     end
     table.sort(seen, function(a, b) return a.t > b.t end)
-    for i = 1, math.min(#seen, 60) do
+    for i = 1, math.min(#seen, forStore and 200 or 60) do
         local l = S.encodeSighting(seen[i].npc, seen[i].info, seen[i].key)
         if l then lines[#lines + 1] = l end
     end
@@ -379,7 +380,7 @@ function S.outgoing(onlyNew)
     local speed = ns.learn.encode(s)
     if speed then lines[#lines + 1] = speed end
     local book = ns.prices.book()
-    if (book.scanned or 0) > since then
+    if not forStore and (book.scanned or 0) > since then
         for _, l in ipairs(S.encodePrices(S.dropIDs(400), book, ns.prices.realm())) do lines[#lines + 1] = l end
     end
     return lines
@@ -411,8 +412,46 @@ local function hideChannel()
     end
 end
 
+-- The shared store ---------------------------------------------------------------------------
+-- Farming data players sent in to the project (with /ff contribute) ships with the addon as
+-- Store.lua, so a new player starts with it. It's read once for each version of the store, by
+-- the same checks as messages from other players, and kept as players called "store:<id>".
+S.STORE_DAYS = 180 -- how long what a player sent in counts
+
+function S.loadStore()
+    local st = ns.store
+    if type(st) ~= "table" or type(st.players) ~= "table" or ns.db.storeVersion == st.version then return 0 end
+    for sender, c in pairs(ns.db.crowd) do
+        if type(c) == "table" and c.store then ns.db.crowd[sender] = nil end
+    end
+    local n, oldest = 0, time() - S.STORE_DAYS * 86400
+    for _, p in ipairs(st.players) do
+        local id, t, lines = p[1], p[2], p[3]
+        -- Not what you sent in yourself: that would count you as another player like you.
+        if type(id) == "string" and id ~= ns.db.contributor and type(t) == "number" and t > oldest and type(lines) == "table" then
+            local sender = "store:" .. id
+            t = math.min(t, time())
+            for _, line in ipairs(lines) do
+                if type(line) == "string" and line:sub(1, 2) ~= "P|" and S.decode(sender, line, t) then n = n + 1 end
+            end
+            local c = ns.db.crowd[sender]
+            if c then c.store = true end
+        end
+    end
+    ns.db.storeVersion = st.version
+    return n
+end
+
+-- storePlayers counts the players whose data came with this version of the addon.
+function S.storePlayers()
+    return type(ns.store) == "table" and type(ns.store.players) == "table" and #ns.store.players or 0
+end
+
 function S.start()
     ns.call(C_ChatInfo.RegisterAddonMessagePrefix, ns.PREFIX)
+    C_Timer.After(3, function()
+        if S.loadStore() > 0 and ns.refreshSoon then ns.refreshSoon() end
+    end)
     -- Joined after the game's own channels (General, Trade), so their numbers stay the same:
     -- on a slow login those can take a while, so wait for them, a minute at most.
     local function join(attempt)

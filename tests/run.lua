@@ -28,6 +28,7 @@ local function fresh()
     -- Scenes play in an empty world; the game database has a test of its own.
     ns.realData, ns.data = ns.data, nil
     ns.realDrops, ns.drops = ns.drops, nil
+    ns.realStore, ns.store = ns.store, nil
     W.advance(20) -- logging in: stats read, channel joined
     return W, ns
 end
@@ -1314,6 +1315,129 @@ test("share codes and the minimap button", function()
     check(not FarmForeverMinimapButton:IsShown() and ns.db.settings.minimapButton == false, "minimap button hidden")
 end)
 
+test("the shared store: a code to send in, checked, kept, built and read back", function()
+    local W, ns = fresh()
+    local X, S = ns.extras, ns.share
+    W.items[4306] = { name = "Silk Cloth", quality = 1, sell = 150 }
+    check(select(2, X.contributeCode()) == 0, "nothing farmed: nothing to send")
+    target(W, MOB, 30)
+    for i = 1, 20 do
+        kill(W, ("Creature-0-1-2-3-4280-09%02d"):format(i), 15, 200)
+        W.advance(12)
+    end
+    local code, n = X.contributeCode()
+    local id = ns.db.contributor
+    check(id and #id == 12 and code:match("^FarmForever1:c%-" .. id .. ":M%^4280%^30%^"), "the code names a random id, not you: " .. code:sub(1, 50))
+    check(n >= 1 and not code:find("Farmer", 1, true) and not code:find("TestRealm", 1, true), "no character or realm name in it")
+    check(not code:find("|", 1, true) and not code:find(";P^", 1, true) and #code <= X.STORE_MAX, "no |, no prices, and short enough for the form")
+    check(X.contributeCode() == code and ns.db.contributor == id, "the id is made once")
+    check(X.importCode(code) == nil, "your own store code isn't added as a friend's")
+    SlashCmdList.FARMFOREVER("contribute")
+    check(FarmForeverCode:IsShown() and FarmForeverCode.box.text == code and FarmForeverCode.url:IsShown()
+        and FarmForeverCode.url.text == X.STORE_URL, "/ff contribute shows the code and where to send it")
+    SlashCmdList.FARMFOREVER("export")
+    check(not FarmForeverCode.url:IsShown(), "a code for friends has no address")
+
+    -- The project's side: the code comes in as the text of an issue.
+    local T = dofile("tools/store.lua")
+    T.DIR, T.OUT = "tests/store", "tests/store/Store.lua"
+    local function slurp(path)
+        local f = io.open(path, "rb")
+        if not f then return nil end
+        local text = f:read("*a")
+        f:close()
+        return text
+    end
+    local function clean()
+        for name in (slurp("tests/store/index.txt") or ""):gmatch("[^\r\n]+") do
+            os.remove("tests/store/" .. name)
+        end
+        os.remove("tests/store/index.txt")
+        os.remove("tests/store/Store.lua")
+    end
+    clean()
+    local issue = "### Your code\n\n```text\n" .. code .. "\n```\n"
+    local gotId, body = T.extract(issue)
+    check(gotId == id and body == code:match("^FarmForever1:c%-%x+:(.*)$"), "the code is found in the issue's text")
+    check(T.extract("just words") == nil and T.extract("FarmForever1:Farmer-TestRealm:M^1") == nil, "anything else isn't a store code")
+    local now = os.time()
+    local ok, said = T.add(ns, "12345", issue, now)
+    check(ok and said:match("^Thanks! %d+ of %d+ entries"), "taken in: " .. tostring(said))
+    check(not T.add(ns, "12345; rm -rf", issue, now) and not T.add(ns, "12345", "nothing here", now), "no sender or no code: turned down")
+    -- Nonsense, prices and oversized entries are left out; a code of only those is turned down.
+    local bad = "FarmForever1:c-" .. id .. ":M^4280^30^28^WARRIOR^1429^4^6^999^10^10^0^0^30^30^normal^800^Boar;P^x^1^2^3;" .. ("x"):rep(300)
+    local kept, seen = T.check(ns, bad:match(":c%-%x+:(.*)$"))
+    check(#kept == 0 and seen == 3, "999 kills in 10 seconds, a price and rubbish: none kept")
+    ok, said = T.add(ns, "777", bad, now)
+    check(not ok and said:match("^None of the 3 entries"), "and the sender is told: " .. tostring(said))
+    -- A second player, an old one, and the same player again (which replaces, not adds).
+    local other = code:gsub("c%-" .. id, "c-00000000beef")
+    check(T.add(ns, "678", other, now - 3600), "another player's")
+    check(T.add(ns, "910", code:gsub("c%-" .. id, "c-00000000dead"), now - 200 * 86400), "one from long ago")
+    check(T.add(ns, "12345", issue, now), "the first player again")
+    local players = T.build(now)
+    check(players == 2, "two players in the addon's copy; the one from 200 days ago is dropped: " .. tostring(players))
+    local index = slurp("tests/store/index.txt")
+    check(index == "12345-" .. id .. ".txt\n678-00000000beef.txt\n", "the list has each once, by who sent it: " .. index)
+    -- One sender keeps only so many codes.
+    T.MAX_PER_USER = 2
+    for i = 1, 3 do T.add(ns, "555", (code:gsub("c%-" .. id, "c-0000000000a" .. i)), now + i) end
+    index = slurp("tests/store/index.txt")
+    check(not index:find("0000000000a1", 1, true) and index:find("0000000000a2", 1, true) and index:find("0000000000a3", 1, true),
+        "a sender's oldest code makes room")
+    check(slurp("tests/store/555-0000000000a1.txt") == nil, "and its file goes")
+    players = T.build(now + 10)
+    check(players == 4, "four in the store now: " .. tostring(players))
+
+    -- The addon's side: Store.lua loads like any of its files, and a new player starts with it.
+    local W2, ns2 = fresh()
+    assert(loadfile("tests/store/Store.lua"))("FarmForever", ns2)
+    check(type(ns2.store.version) == "string" and #ns2.store.players == 4, "Store.lua loads: " .. tostring(ns2.store.version))
+    ns2.db.contributor = "0000000000a3" -- as if this player had sent that one in
+    local took = ns2.share.loadStore()
+    check(took >= 3, "its entries pass the addon's checks: " .. took)
+    local c = ns2.db.crowd["store:" .. id]
+    check(c and c.store and next(c.recs) and near(c.t, now, 5), "kept as a player from the store, as of when it was sent")
+    check(ns2.db.crowd["store:00000000beef"] and not ns2.db.crowd["store:0000000000a3"], "others' too, but not what you sent in yourself")
+    check(ns2.share.loadStore() == 0, "read once for each version of the store")
+    check(ns2.share.storePlayers() == 4, "settings can say how many players came with it")
+    local found
+    for _, row in ipairs(ns2.rank.spots(ns2.db, ns2.char, ns2.stats(), ns2.price, {})) do
+        if row.players and row.playersN and row.playersN >= 1 then found = row end
+    end
+    check(found, "and it counts as what players like you made")
+    -- It lasts longer than what's heard in the game, but not for ever; a new store replaces it.
+    ns2.db.crowd["Heard-Realm"] = { t = now - 100 * 86400, recs = {}, runs = {} }
+    c.t = now - 100 * 86400
+    ns2.forgetOldCrowd(now)
+    check(ns2.db.crowd["store:" .. id] and not ns2.db.crowd["Heard-Realm"], "100 days: the store's stays, a player heard in the game goes")
+    ns2.forgetOldCrowd(now + 100 * 86400)
+    check(not ns2.db.crowd["store:" .. id], "after half a year it goes too")
+    ns2.store = { version = "next", players = { { "00000000cafe", now, ns2.store.players[1][3] } } }
+    ns2.share.loadStore()
+    check(ns2.db.crowd["store:00000000cafe"] and not ns2.db.crowd["store:00000000beef"], "a new version of the store replaces the old one's players")
+    ns2.store = { version = "broken", players = { { "x", "y" }, "nonsense", { "00000000f00d", now, { 5, "M|rubbish" } } } }
+    check(ns2.share.loadStore() == 0 and ns2.db.storeVersion == "broken", "a damaged store does no harm")
+    clean()
+end)
+
+test("the store that ships with the addon loads", function()
+    local W, ns = fresh()
+    local st = ns.realStore
+    check(type(st) == "table" and type(st.version) == "string" and type(st.players) == "table", "Store.lua is there")
+    ns.data, ns.drops = ns.realData, ns.realDrops
+    local lines, good = 0, 0
+    for _, p in ipairs(st.players) do
+        check(type(p[1]) == "string" and p[1]:match("^%x+$") and type(p[2]) == "number", "a player has an id and a time")
+        for _, line in ipairs(p[3]) do
+            lines = lines + 1
+            if ns.share.decode("store:" .. p[1], line, p[2]) then good = good + 1 end
+        end
+    end
+    check(good == lines, ("every entry in it passes the addon's checks: %d of %d"):format(good, lines))
+    ns.data, ns.drops = nil, nil
+end)
+
 test("game database: loot tables, mob density and respawns make spots", function()
     local W, ns = fresh()
     W.items[4306] = { name = "Silk Cloth", quality = 1, sell = 150 }
@@ -1902,6 +2026,22 @@ test("the Gathering tab says what skill a spot needs, and shows other skills", f
     for _, r in ipairs(ns._ui.rows()) do keys[r.key] = r end
     check(keys["1429:6:6"] and keys["1429:6:6"].needs.Mining == 65 and keys["1429:6:6"].status == "ok", "at skill 75 tin opens up")
     check(ns.cardList()[3][1] == "Showing skill 75", "and the card says it's imagined: " .. tostring(ns.cardList()[3][1]))
+    -- A herb spot: a miner doesn't get Herbalism by picking a skill.
+    ns.data.objects[1617] = { "Silverleaf", "Herbalism", 1, { 2770, 100 } }
+    ns.data.nodes[3] = { 1429, 4, 4, 0.45, 0.45, { 1617, 6, 300 } }
+    ns.refresh()
+    keys = {}
+    for _, r in ipairs(ns._ui.rows()) do keys[r.key] = r end
+    check(keys["1429:6:6"] and not keys["1429:4:4"], "a miner sees mining spots at that skill, not herbs")
+    check(ns.cardList()[3][2]:find("Mining at 75", 1, true) and not ns.cardList()[3][2]:find("Herbalism", 1, true),
+        "and the card names only Mining: " .. tostring(ns.cardList()[3][2]))
+    ns.char.stats.profs = { Skinning = 150 }
+    ns.refresh()
+    keys = {}
+    for _, r in ipairs(ns._ui.rows()) do keys[r.key] = r end
+    check(keys["1429:6:6"] and keys["1429:4:4"] and ns.cardList()[3][2]:find("Mining and Herbalism at 75", 1, true),
+        "with neither profession it shows what both would open up")
+    ns.char.stats.profs = { Mining = 40 }
     ns.setViewSkill(nil)
     check(#ns._ui.rows() == 1, "Mine goes back")
 end)
@@ -1929,6 +2069,45 @@ test("the overlay's rows can be switched off, and the classic look still opens",
     SlashCmdList.FARMFOREVER("")
     SlashCmdList.FARMFOREVER("settings")
     check(FarmForeverFrame:IsShown() and FarmForeverSettingsWindow:IsShown(), "window and settings open in the classic look")
+end)
+
+test("the overlay is in the game's own typeface, like its menus; the window keeps its own", function()
+    local function font(file, size)
+        local f = { file = file, size = size }
+        function f:GetFont() return self.file, self.size, "" end
+        function f:SetFont(to, pt) self.file, self.size = to, pt end
+        function f:CopyFontObject(from) self.file, self.size = from.file, from.size end
+        function f:SetTextColor() end
+        function f:SetShadowOffset() end
+        function f:SetShadowColor() end
+        return f
+    end
+    local game = "Fonts/TheGamesOwn.ttf"
+    GameFontHighlight, GameFontHighlightSmall = font(game, 12), font(game, 10)
+    function CreateFont(name)
+        _G[name] = font()
+        return _G[name]
+    end
+    local _, ns = fresh() -- the overlay is built as you log in, with these in place
+    local own, menu = _G[ns.skin.font("small")], _G[ns.skin.font("small", true)]
+    check(menu and menu.file == game, "the overlay's text is in the game's typeface")
+    check(own and own ~= menu and own.file ~= game, "the window's text isn't changed by that")
+    check(menu.size < own.size, "a little smaller, as that face runs wider")
+    check(ns.skin.font("small", true) == ns.skin.font("small", true), "made once")
+    check(FarmForeverOverlay and FarmForeverOverlay:IsShown() and FarmForeverFont_goldGame and FarmForeverFont_largeGame,
+        "the overlay builds with it")
+    ns.db.settings.theme = "classic"
+    check(ns.skin.font("small", true) == "GameFontHighlightSmall", "classic is the game's fonts either way")
+    CreateFont, GameFontHighlight, GameFontHighlightSmall = nil, nil, nil
+end)
+
+test("the window opens at the first click", function()
+    fresh()
+    FarmForeverFrame = nil
+    FarmForever_Toggle()
+    check(FarmForeverFrame and FarmForeverFrame:IsShown(), "open after one")
+    FarmForever_Toggle()
+    check(not FarmForeverFrame:IsShown(), "closed after two")
 end)
 
 print(("%d checks passed, %d failed"):format(passed, failures))

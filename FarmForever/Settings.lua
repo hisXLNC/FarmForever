@@ -293,7 +293,15 @@ local function build()
     button(f, 24, y, "Copy my data as a code", 190, function() ns.showCode("export") end)
     button(f, 224, y, "Add someone's code", 170, function() ns.showCode("import") end)
     note(f, "For when the hidden channel doesn't work, or to swap data with friends on Discord.", 24, y - 30)
-    f.tall = -y + 60
+    y = heading(f, "The shared store", y - 62)
+    button(f, 24, y, "Send my data to the store", 210, function() ns.showCode("contribute") end)
+    local stored = note(f, "", 24, y - 30)
+    refreshers[#refreshers + 1] = function()
+        local n = ns.share.storePlayers()
+        stored:SetText(("Everyone's farming data put together, shipped with the addon so new players start with it. Yours goes in without your character's name. %s"):format(
+            n == 0 and "Nobody's data came with this version yet." or ("Data from %d player%s came with this version."):format(n, n == 1 and "" or "s")))
+    end
+    f.tall = -y + 80
 
     -- Your data
     f = section("Your data")

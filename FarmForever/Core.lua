@@ -124,12 +124,13 @@ function ns.isMe(sender)
     return s ~= "" and (s == squash(ns.me) or s == squash(ns.myName))
 end
 
--- Data from other players is kept for 45 days, and from at most 2000 players.
+-- Data from other players is kept for 45 days (180 for what came with the addon's shared
+-- store), and from at most 2000 players.
 function ns.forgetOldCrowd(now)
     now = now or time()
     local list = {}
     for sender, c in pairs(ns.db.crowd) do
-        if type(c) ~= "table" or (c.t or 0) < now - 45 * 86400 then
+        if type(c) ~= "table" or (c.t or 0) < now - (c.store and 180 or 45) * 86400 then
             ns.db.crowd[sender] = nil
         else
             list[#list + 1] = { sender, c.t or 0 }
@@ -236,22 +237,29 @@ local FONTS = {
     large = { "GameFontNormalLarge", 16, 1, 0.82, 0 }, huge = { "GameFontNormalHuge", 19, 1, 1, 1 },
 }
 local made = {}
-function SK.font(kind)
+-- font gives the font for a kind of text. With game set it's in the game's own typeface, the
+-- one its menus are in (so the overlay matches the menu a right click on it opens), a point
+-- smaller as that face runs wider.
+function SK.font(kind, game)
     local d = FONTS[kind] or FONTS.normal
     if not SK.modern() or not CreateFont then return d[1] end
-    local name = "FarmForeverFont_" .. kind
-    if made[kind] == nil then
-        made[kind] = pcall(function()
+    local name = "FarmForeverFont_" .. kind .. (game and "Game" or "")
+    if made[name] == nil then
+        made[name] = pcall(function()
             local f = CreateFont(name)
             f:CopyFontObject(_G[d[1]])
-            f:SetFont("Fonts\\ARIALN.TTF", d[2], "")
+            if game then
+                f:SetFont((GameFontHighlight:GetFont()), d[2] - 1, "")
+            else
+                f:SetFont("Fonts\\ARIALN.TTF", d[2], "")
+            end
             if not f:GetFont() then f:CopyFontObject(_G[d[1]]) end -- a client without that font file
             f:SetTextColor(d[3], d[4], d[5])
             f:SetShadowOffset(1, -1)
             f:SetShadowColor(0, 0, 0, 0.9)
         end) and _G[name] ~= nil
     end
-    return made[kind] and name or d[1]
+    return made[name] and name or d[1]
 end
 
 -- border draws a one-pixel edge around a frame.

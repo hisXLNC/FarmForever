@@ -55,7 +55,7 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
   - **Star** a spot (click its star, or right-click the row) to keep it at the top. Right-click a row to **hide** a spot you don't want suggested; `/ff unhide` or Settings > Farming brings hidden spots back.
   - Next to a price, an orange **3 listed** means few are for sale, so it may sell slowly or for less, and a grey **6d old** means the price hasn't been seen for that long (Settings > Prices sets how old counts).
   - **Gathering** ranks herb and ore spots the same way, from what you and others gathered and every node in the game database, and marks the ones that need more skill than you have.
-  - On Gathering, the **Skill needed** column says the most skill a node there needs (green when you have it), and **For skill** shows what you could gather with Mining and Herbalism at another skill. Tick **Show can't farm** to list the spots beyond yours.
+  - On Gathering, the **Skill needed** column says the most skill a node there needs (green when you have it), and **If skill were** shows what you could gather if your Mining or Herbalism were at another skill (only the ones you have; both if you have neither). Tick **Show can't farm** to list the spots beyond yours.
   - **History** lists your past sessions: where, how long, how many kills and what you made an hour.
   - **Places** is a log of the time you spend in each place (zone and subzone), day by day, with your kills there and what you gained (coin, and items at what they sold for when you looted them). Time away (AFK) isn't counted. Settings > Your data sets how long it's kept: from today only to a year, or forever (30 days to start with).
   - Hover a spot to see each mob's kill time and value per kill, and its best drops.
@@ -86,6 +86,7 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
   - `/ff go` routes you to the best spot for you right now.
   - `/ff new` starts a new session.
   - `/ff export` gives you your data as a code to paste to friends (on Discord, say), and `/ff import` adds a friend's code. Handy when the hidden channel doesn't work for you.
+  - `/ff contribute` gives you a code to send in to the **shared store**, so players who install the addon later start with your data (see Sharing below).
   - `/ff check` shows whether everything is working: stats, nameplates, kills, the auction house, sharing and the game database. Copy it into a bug report if something's off.
   - `/ff minimap` shows or hides the minimap button.
   - `/ff help` lists the commands.
@@ -162,6 +163,10 @@ The game blocks addon messages in combat and in dungeons, so the addon waits unt
 
 You can switch sharing off in Settings (or `/ff share off`).
 
+**The shared store.** The hidden channel only reaches players who are online with you, so a new player would start with nothing but the game database. The store fixes that: it's everyone's farming data put together, kept in this repository (`store/`) and shipped with the addon (`FarmForever/Store.lua`).
+
+To add yours, type `/ff contribute` (or Settings > Sharing > **Send my data to the store**), copy the code, and paste it into the [Contribute farming data](https://github.com/hisXLNC/FarmForever/issues/new?template=contribute.yml) form, which needs a free GitHub account. The code has what you killed and gathered and where, how long it took, what dropped, and your level, item level and class. It has no character name (just a random id your copy of the addon made up), no gold, no bags and no auction prices. Within a few minutes it's checked by the same rules as messages from other players, added, and the form closes itself; it comes with the addon from the next release. Sending again replaces what you sent before, and what you sent in isn't counted back to you as another player. Store data counts for half a year.
+
 ## Tests
 
 ```bash
@@ -199,6 +204,8 @@ The game database (`FarmForever/Data.lua`) is built by `tools/build_data.py` fro
 - [QuestieDB](https://github.com/Questie/QuestieDB)'s WoW: Forever data (offered under GPL-3.0): its map bounds and spawn positions, to place spawns on Forever's maps, and its Forever changes to mobs, their spawns and drops
 
 The commits used are named at the top of the file.
+
+The shared store (`FarmForever/Store.lua`) is built by `tools/store.lua` from the codes players send in, by the Store workflow.
 
 The drop chances counted on WoW: Forever (`FarmForever/Drops.lua`) are built by `tools/build_drops.py` from the shared database of [Drop Tables](https://github.com/valcheffnet/DropTables): data by **Forever Drop Tables contributors, https://github.com/valcheffnet/DropTables**, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). It includes counts from Blackthornes Farmer (MIT license, Copyright (c) 2026 Blackthornes), "Data from Efficient Games (https://efficient.games), licensed under CC BY 4.0" and "Data from Everloot (https://everloot.app), CC BY-SA 4.0". FarmForever changed it: it added up the counts of every group size and turned them into each item's chance a kill drops it. `Drops.lua` is shared under CC BY-SA 4.0 like its source; [FarmForever/LICENSE-DropTables.txt](FarmForever/LICENSE-DropTables.txt) has the notices and the license. Only Drop Tables' data is used, none of its code.
 

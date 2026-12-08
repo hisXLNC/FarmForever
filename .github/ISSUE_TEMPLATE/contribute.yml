@@ -1,0 +1,18 @@
+name: Contribute farming data
+description: Add your farming data to the store every copy of FarmForever ships with.
+title: "Farming data"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        In the game, type `/ff contribute` (or open Settings > Sharing > **Send my data to the store**), click the code, press Ctrl+A then Ctrl+C, and paste it below.
+
+        The code has what you killed and gathered and where, how long it took, what dropped, and your level, item level and class. It doesn't have your character's name, your gold or your bags. It's checked automatically and added within a few minutes; this issue then closes by itself.
+  - type: textarea
+    id: code
+    attributes:
+      label: Your code
+      description: The whole code, starting with FarmForever1:c-
+      render: text
+    validations:
+      required: true

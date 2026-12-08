@@ -78,6 +78,7 @@ local function stub()
 end
 function CreateFrame(kind, name)
     local f = stub()
+    f.shown = true -- as in the game: a new frame is shown until it's hidden
     frames[#frames + 1] = f
     if name then _G[name] = f end
     return f

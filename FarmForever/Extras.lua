@@ -18,6 +18,33 @@ function X.exportCode()
     return X.CODE_HEAD .. ":" .. ns.me .. ":" .. table.concat(lines, ";")
 end
 
+-- The shared store: a code like the one above, but for sending in to the project (see
+-- tools/store.lua), where everyone's is put together and shipped with the addon. It has no
+-- character name in it, just a random id made once for this account, and no auction prices.
+X.STORE_URL = "https://github.com/hisXLNC/FarmForever/issues/new?template=contribute.yml"
+X.STORE_MAX = 60000 -- characters: what the form it's pasted into takes
+
+function X.contributor()
+    if not ns.db.contributor then
+        local id = ""
+        for _ = 1, 12 do id = id .. ("%x"):format(math.random(0, 15)) end
+        ns.db.contributor = id
+    end
+    return ns.db.contributor
+end
+
+-- contributeCode returns the code and how many entries are in it.
+function X.contributeCode()
+    local head = X.CODE_HEAD .. ":c-" .. X.contributor() .. ":"
+    local parts, size = {}, #head
+    for _, l in ipairs(ns.share.outgoing(false, true)) do
+        l = l:gsub("%^", ""):gsub(";", ""):gsub("|", "^")
+        if size + #l + 1 > X.STORE_MAX then break end
+        parts[#parts + 1], size = l, size + #l + 1
+    end
+    return head .. table.concat(parts, ";"), #parts
+end
+
 -- importCode reads a code someone gave you. Their data is kept apart from what arrived over the
 -- channel ("from a code"), and checked the same way. Returns how many messages were taken in,
 -- and who it was from.
@@ -26,7 +53,7 @@ function X.importCode(code)
     code = (code or ""):gsub("[\r\n\t]+", ""):gsub("^ +", ""):gsub(" +$", "")
     local who, body = code:match("^" .. X.CODE_HEAD .. ":([^:]+):(.*)$")
     if not who then return nil, "that isn't a FarmForever code" end
-    if who == ns.me then return nil, "that's your own code" end
+    if who == ns.me or who == "c-" .. tostring(ns.db.contributor) then return nil, "that's your own code" end
     local sender = who .. " (code)"
     local n = 0
     for part in body:gmatch("[^;]+") do
@@ -58,7 +85,7 @@ function ns.showCode(mode)
         f.hint:SetWidth(530)
         f.hint:SetJustifyH("LEFT")
         local scroll = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
-        scroll:SetPoint("TOPLEFT", 12, -62)
+        scroll:SetPoint("TOPLEFT", 12, -78)
         scroll:SetPoint("BOTTOMRIGHT", -32, 44)
         local box = CreateFrame("EditBox", nil, scroll)
         box:SetMultiLine(true)
@@ -68,6 +95,17 @@ function ns.showCode(mode)
         box:SetScript("OnEscapePressed", function() f:Hide() end)
         scroll:SetScrollChild(box)
         f.box = box
+        -- Where a store code goes: an address to copy into a browser.
+        local okUrl, url = pcall(CreateFrame, "EditBox", nil, f, "InputBoxTemplate")
+        if not okUrl then url = CreateFrame("EditBox", nil, f) end
+        url:SetSize(500, 20)
+        url:SetPoint("BOTTOMLEFT", 20, 14)
+        url:SetAutoFocus(false)
+        url:SetFontObject("ChatFontNormal")
+        url:SetScript("OnEscapePressed", function() f:Hide() end)
+        url:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+        url:SetScript("OnTextChanged", function(self, user) if user then self:SetText(X.STORE_URL) self:HighlightText() end end)
+        f.url = url
         f.go = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
         f.go:SetSize(140, 24)
         f.go:SetPoint("BOTTOMRIGHT", -14, 12)
@@ -83,8 +121,24 @@ function ns.showCode(mode)
         end)
     end
     local f = codeWin
-    if f.TitleText then f.TitleText:SetText(mode == "import" and "Add a FarmForever code" or "Your FarmForever code") end
-    if mode == "import" then
+    if f.TitleText then
+        f.TitleText:SetText(mode == "import" and "Add a FarmForever code" or mode == "contribute" and "Send your data to the shared store" or "Your FarmForever code")
+    end
+    f.url:Hide()
+    if mode == "contribute" then
+        local code, n = X.contributeCode()
+        if n == 0 then
+            f.hint:SetText("Nothing to send yet: farm or gather for a while first, then come back.")
+            f.box:SetText("")
+        else
+            f.hint:SetText(("Your farming data for the store every copy of the addon ships with (%d entries, without your character's name). 1: click the text, press Ctrl+A then Ctrl+C. 2: open the address at the bottom in a browser (click it, Ctrl+C), paste the code there and send it. It needs a free GitHub account."):format(n))
+            f.box:SetText(code)
+            f.box:HighlightText()
+            f.url:SetText(X.STORE_URL)
+            f.url:Show()
+        end
+        f.go:Hide()
+    elseif mode == "import" then
         f.hint:SetText("Paste a code another player gave you (Ctrl+V), then click Add their data.")
         f.box:SetText("")
         f.go:Show()

@@ -516,37 +516,37 @@ local function build()
     o.bg = o:CreateTexture(nil, "BACKGROUND")
     o.bg:SetAllPoints()
     if ns.skin.modern() then ns.skin.border(o, 1, 1, 1, 0.1) end
-    local title = o:CreateFontString(nil, "OVERLAY", ns.skin.font("gold"))
+    local title = o:CreateFontString(nil, "OVERLAY", ns.skin.font("gold", true))
     title:SetPoint("TOPLEFT", PAD, -6)
     title:SetText("FarmForever")
     title:SetJustifyH("LEFT")
     title:SetWidth(WIDTH - 2 * PAD - 62)
     title:SetWordWrap(false)
     o.title = title
-    o.mid = o:CreateFontString(nil, "OVERLAY", ns.skin.font("normal"))
+    o.mid = o:CreateFontString(nil, "OVERLAY", ns.skin.font("normal", true))
     o.mid:SetPoint("TOP", 20, -6)
-    o.big = { o:CreateFontString(nil, "OVERLAY", ns.skin.font("large")), o:CreateFontString(nil, "OVERLAY", ns.skin.font("large")) }
+    o.big = { o:CreateFontString(nil, "OVERLAY", ns.skin.font("large", true)), o:CreateFontString(nil, "OVERLAY", ns.skin.font("large", true)) }
     o.goalBack = o:CreateTexture(nil, "ARTWORK")
     o.goalBack:SetColorTexture(1, 1, 1, 0.12)
     o.goalFill = o:CreateTexture(nil, "OVERLAY")
     o.goalFill:SetColorTexture(1, 0.82, 0, 0.9)
-    o.clock = o:CreateFontString(nil, "OVERLAY", ns.skin.font("small"))
+    o.clock = o:CreateFontString(nil, "OVERLAY", ns.skin.font("small", true))
     o.clock:SetPoint("TOPRIGHT", -PAD, -8)
     o.rows = {}
     for i = 1, MAX_ROWS do
         local r = { cols = {} }
-        r.label = o:CreateFontString(nil, "OVERLAY", ns.skin.font("dim"))
+        r.label = o:CreateFontString(nil, "OVERLAY", ns.skin.font("dim", true))
         r.label:SetJustifyH("LEFT")
-        r.text = o:CreateFontString(nil, "OVERLAY", ns.skin.font("small"))
+        r.text = o:CreateFontString(nil, "OVERLAY", ns.skin.font("small", true))
         r.text:SetJustifyH("LEFT")
         r.text:SetWordWrap(false)
         for k = 1, #COLS do
-            local c = o:CreateFontString(nil, "OVERLAY", ns.skin.font("small"))
+            local c = o:CreateFontString(nil, "OVERLAY", ns.skin.font("small", true))
             c:SetJustifyH("RIGHT")
             c:SetWidth(COLS[k].width)
             r.cols[k] = c
         end
-        r.right = o:CreateFontString(nil, "OVERLAY", ns.skin.font("small"))
+        r.right = o:CreateFontString(nil, "OVERLAY", ns.skin.font("small", true))
         r.right:SetJustifyH("RIGHT")
         r.line = o:CreateTexture(nil, "ARTWORK")
         r.line:SetHeight(1)

@@ -13,6 +13,7 @@
 Core.lua
 Data.lua
 Drops.lua
+Store.lua
 Check.lua
 Calc.lua
 Prices.lua

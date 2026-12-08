@@ -63,8 +63,18 @@ local function ownSkill()
     return math.max(p.Mining or 0, p.Herbalism or 0, 1)
 end
 
--- gatherStats is your character for the Gathering tab: as you are, or imagined with Mining and
--- Herbalism at the skill you picked.
+-- viewProfs is what the skill you picked stands for: the gathering professions you have. Only
+-- with neither Mining nor Herbalism is it both, to see what either would open up.
+local function viewProfs()
+    local p, list = ns.readStats().profs or {}, {}
+    for _, prof in ipairs({ "Mining", "Herbalism" }) do
+        if p[prof] then list[#list + 1] = prof end
+    end
+    return #list > 0 and list or { "Mining", "Herbalism" }
+end
+
+-- gatherStats is your character for the Gathering tab: as you are, or imagined with your
+-- gathering professions at the skill you picked.
 local function gatherStats()
     local s = ns.readStats()
     if not viewSkill then return s end
@@ -72,7 +82,7 @@ local function gatherStats()
     for k, v in pairs(s) do g[k] = v end
     g.profs = {}
     for k, v in pairs(s.profs or {}) do g.profs[k] = v end
-    g.profs.Mining, g.profs.Herbalism = viewSkill, viewSkill
+    for _, prof in ipairs(viewProfs()) do g.profs[prof] = viewSkill end
     return g
 end
 
@@ -125,7 +135,7 @@ local GATHER_COLS = {
     { key = "worth", title = "Expected", w = 120, tip = "The best guess of what you'll make an hour gathering here. Until someone gathers here it's worked out from the game database: how many nodes are up at a time and so how far apart they are, how fast you ride between them (as fast as the addon has seen you ride; on foot until then), how fast they come back, and what a node gives at today's prices.\n\nA spot's nodes rarely keep you busy for an hour, so it's worked out as a |cff66ccffloop|r with the spots up to two away that you have the skill for. Hover the row to see what the loop takes in." },
     { key = "you", title = "You made", w = 80 },
     { key = "players", title = "Players", w = 100, tip = "What other FarmForever players made an hour gathering here (the middle of them)." },
-    { key = "needs", title = "Skill needed", w = 120, tip = "The most skill a node there needs. Green when you have it, red when you don't. Set 'For skill' above to see what opens up at another skill, and tick 'Show can't farm' to list the spots beyond yours." },
+    { key = "needs", title = "Skill needed", w = 120, tip = "The most skill a node there needs. Green when you have it, red when you don't. Set 'If skill were' above to see what opens up at another skill, and tick 'Show can't farm' to list the spots beyond yours." },
     { key = "status", title = "For you", w = 130, tip = "Whether your Herbalism or Mining skill is high enough for the nodes there." },
 }
 local HISTORY_COLS = {
@@ -828,7 +838,7 @@ local function cardList()
             if profs[prof] then parts[#parts + 1] = prof .. " " .. profs[prof] end
         end
         local mine = #parts > 0 and table.concat(parts, ", ") or DIMC .. "no gathering skill|r"
-        list[3] = viewSkill and { "Showing skill " .. viewSkill, IMAGINED .. "Mining and Herbalism at " .. viewSkill .. "|r" .. DIMC .. " · yours: |r" .. mine }
+        list[3] = viewSkill and { "Showing skill " .. viewSkill, IMAGINED .. table.concat(viewProfs(), " and ") .. " at " .. viewSkill .. "|r" .. DIMC .. " · yours: |r" .. mine }
             or { "Your skills", mine }
         if viewSkill then list[1][1] = "Best at skill " .. viewSkill end
     else
@@ -895,7 +905,7 @@ finish = function()
         ns.skin.active(b, b.range == (ns.db.settings.placesRange or "all"))
     end
     for _, w in ipairs(levelWidgets) do w:SetShown(tab() == "spots" or tab() == "dungeons" or tab() == "gather") end
-    if levelLabel then levelLabel:SetText(tab() == "gather" and "For skill" or "For level") end
+    if levelLabel then levelLabel:SetText(tab() == "gather" and "If skill were" or "For level") end
     if mineButton and not (tab() == "spots" or tab() == "dungeons" or tab() == "gather") then mineButton:Hide() end
     unsafeBox:SetChecked(ns.db.settings.showUnsafe)
     layoutColumns()
@@ -1172,15 +1182,16 @@ local function build()
 
     -- Level picker: see where to farm at another level. Type a level, use the arrows, or
     -- scroll the mouse wheel over it; "Mine" goes back to your own.
-    levelLabel = f:CreateFontString(nil, "OVERLAY", ns.skin.font("goldSmall"))
-    levelLabel:SetPoint("TOPLEFT", 560, BAR2_Y - 5)
-    levelLabel:SetText("For level")
     local down = ns.skin.button(f)
     down:SetSize(22, 22)
-    down:SetPoint("TOPLEFT", 618, BAR2_Y)
+    down:SetPoint("TOPLEFT", 644, BAR2_Y)
     down:SetText("<")
+    levelLabel = f:CreateFontString(nil, "OVERLAY", ns.skin.font("goldSmall"))
+    levelLabel:SetPoint("TOPRIGHT", down, "TOPLEFT", -6, -5)
+    levelLabel:SetJustifyH("RIGHT")
+    levelLabel:SetText("For level")
     levelBox = ns.skin.edit(f)
-    levelBox:SetSize(30, 20)
+    levelBox:SetSize(40, 20) -- room for a skill of three figures
     levelBox:SetPoint("LEFT", down, "RIGHT", 8, 0)
     levelBox:SetAutoFocus(false)
     levelBox:SetNumeric(true)
@@ -1225,8 +1236,10 @@ local function build()
         w:HookScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
             if tab() == "gather" then
-                GameTooltip:AddLine("Gathering spots for another skill")
-                GameTooltip:AddLine("Shows what you could gather with Mining and Herbalism at the skill you pick. Type a skill and press Enter, use the arrows (25 at a time), or scroll the mouse wheel here. Mine goes back to your own skill.", 1, 1, 1, true)
+                local profs = table.concat(viewProfs(), " and ")
+                GameTooltip:AddLine("Gathering spots at another skill")
+                GameTooltip:AddLine(("Shows what you could gather if your %s skill were the number here, to see what opens up as it goes up. Type a skill and press Enter, use the arrows (25 at a time), or scroll the mouse wheel here. Mine goes back to your own skill."):format(profs), 1, 1, 1, true)
+                GameTooltip:AddLine("It only counts the gathering professions you have; with neither Mining nor Herbalism it shows both.", 0.7, 0.7, 0.7, true)
                 GameTooltip:Show()
                 return
             end
@@ -1399,6 +1412,9 @@ local function build()
     f:SetScript("OnShow", function() ns.refresh() end)
     -- New loot, shares and trip times refresh it as they come (refreshSoon); this catches the rest.
     C_Timer.NewTicker(30, function() ns.refresh() end)
+    -- A new frame starts out shown. Hidden here, the first click opens it (and fills it in)
+    -- rather than closing a window nobody has seen yet.
+    f:Hide()
 end
 
 function FarmForever_Toggle()
@@ -1452,6 +1468,8 @@ SlashCmdList.FARMFOREVER = function(msg)
         ns.showCode("export")
     elseif cmd == "import" then
         ns.showCode("import")
+    elseif cmd == "contribute" or cmd == "store" then
+        ns.showCode("contribute")
     elseif cmd == "minimap" then
         ns.setMinimapButton(not ns.db.settings.minimapButton)
     elseif cmd == "check" then
