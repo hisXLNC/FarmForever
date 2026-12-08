@@ -180,8 +180,8 @@ function ns.overlayRows()
         local elapsed = math.max(60, time() - s.start)
         rate, clock = value / elapsed * 3600, duration(time() - s.start)
         add("Gained", GOLD .. "~" .. C.money(value) .. "|r" .. DIM .. " · " .. C.money(rate) .. " an hour|r", nil, "gained")
-        -- Drawn large: what you've gained on the left, the rate on the right.
-        rows[#rows].big = { GOLD .. "~" .. C.money(value) .. "|r", GOLD .. C.money(rate) .. "|r" .. DIM .. "/h|r" }
+        -- Drawn large, each saying what it is: what you've gained on the left, the rate on the right.
+        rows[#rows].big = { GOLD .. "~" .. C.money(value) .. "|r" .. DIM .. " gained|r", GOLD .. C.money(rate) .. "|r" .. DIM .. " an hour|r" }
         if st.ovSplit ~= false then add(nil, DIM .. C.money(coin) .. " coin + ~" .. C.money(items) .. " items|r", nil, "split") end
         local today = gainedToday(s)
         if st.ovToday ~= false and today > value + 0.5 then add("Today", GOLD .. "~" .. C.money(today) .. "|r", nil, "today") end

@@ -1965,7 +1965,7 @@ test("the overlay has a goal, a compact line and a bags line", function()
     check(row("goal").frac == 1 and row("goal").text:find("reached", 1, true), "reached")
     local left, mid, right = ns.overlayCompact()
     check(left:find(C.money(100000), 1, true) and mid:find(C.money(200000), 1, true) and right:find("30m", 1, true), "compact: gained, rate, time: " .. left .. mid .. right)
-    check(row("gained").big and row("gained").big[2]:find("/h", 1, true), "the big numbers")
+    check(row("gained").big and row("gained").big[1]:find(" gained", 1, true) and row("gained").big[2]:find(" an hour", 1, true), "the big numbers say what they are")
     C_Container = { GetContainerNumFreeSlots = function(bag) return bag == 0 and 2 or 0 end }
     check(row("foot") and row("foot").text:find("Bags 2 free", 1, true), "bags line: " .. tostring(row("foot") and row("foot").text))
     check(ns.checkBags() == true and ns.checkBags() == nil, "nearly full is said once")
