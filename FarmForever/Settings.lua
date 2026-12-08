@@ -189,7 +189,40 @@ local function build()
     refreshers[#refreshers + 1] = function()
         for _, b in ipairs(themes) do ns.skin.active(b, (ns.db.settings.theme or "modern") == b.theme) end
     end
-    f.tall = -y + 40
+    y = heading(f, "Text", y - 44)
+    -- The typeface: step through the ones there are with the arrows.
+    local faceLabel = f:CreateFontString(nil, "OVERLAY", ns.skin.font("normal"))
+    faceLabel:SetPoint("TOPLEFT", 24, y)
+    faceLabel:SetText("Font")
+    local faceName = f:CreateFontString(nil, "OVERLAY", ns.skin.font("gold"))
+    faceName:SetPoint("TOPLEFT", 268, y)
+    faceName:SetWidth(144)
+    faceName:SetJustifyH("CENTER")
+    faceName:SetWordWrap(false)
+    local function faceNow()
+        local faces, now = ns.skin.faces(), ns.db.settings.font or "default"
+        for i, c in ipairs(faces) do
+            if c.key == now then return faces, i end
+        end
+        return faces, 1
+    end
+    local function stepFace(by)
+        local faces, i = faceNow()
+        i = (i - 1 + by) % #faces + 1
+        ns.setFont(faces[i].key)
+        faceName:SetText(faces[i].name)
+    end
+    button(f, 240, y + 5, "<", 24, function() stepFace(-1) end)
+    button(f, 416, y + 5, ">", 24, function() stepFace(1) end)
+    note(f, "The typeface FarmForever's text is in. Default is narrow in the modern window and the game's own on the overlay. Fonts other addons share (LibSharedMedia) are listed too.", 40, y - 20)
+    refreshers[#refreshers + 1] = function()
+        local faces, i = faceNow()
+        faceName:SetText(faces[i].name)
+    end
+    y = y - 62
+    y = slider(f, y, "Text size", "How big FarmForever's text is. The window and the overlay grow with it, so everything still fits.",
+        "textSize", 0.8, 1.4, 0.05, pct, function(v) ns.setTextSize(v) end)
+    f.tall = -y + 20
 
     -- Overlay
     f = section("Overlay")

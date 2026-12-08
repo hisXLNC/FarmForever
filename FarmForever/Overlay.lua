@@ -342,7 +342,7 @@ end
 function ns.overlayLook()
     if not o then return end
     local st = ns.db.settings
-    o:SetScale(st.overlayScale or 1)
+    o:SetScale((st.overlayScale or 1) * ns.skin.textScale())
     o:SetAlpha(st.overlayOpacity or 1)
     if ns.skin.modern() then o.bg:SetColorTexture(0.055, 0.06, 0.075, st.overlayAlpha or 0.55) else o.bg:SetColorTexture(0, 0, 0, st.overlayAlpha or 0.55) end
     o:SetMovable(not st.overlayLocked)

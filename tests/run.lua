@@ -2083,7 +2083,9 @@ test("the overlay is in the game's own typeface, like its menus; the window keep
         return f
     end
     local game = "Fonts/TheGamesOwn.ttf"
-    GameFontHighlight, GameFontHighlightSmall = font(game, 12), font(game, 10)
+    local GAME = { "GameFontHighlight", "GameFontHighlightSmall", "GameFontDisableSmall", "GameFontDisable", "GameFontNormal",
+        "GameFontNormalSmall", "GameFontNormalLarge", "GameFontNormalHuge" }
+    for _, name in ipairs(GAME) do _G[name] = font(game, name:find("Small") and 10 or 12) end
     function CreateFont(name)
         _G[name] = font()
         return _G[name]
@@ -2094,11 +2096,95 @@ test("the overlay is in the game's own typeface, like its menus; the window keep
     check(own and own ~= menu and own.file ~= game, "the window's text isn't changed by that")
     check(menu.size < own.size, "a little smaller, as that face runs wider")
     check(ns.skin.font("small", true) == ns.skin.font("small", true), "made once")
-    check(FarmForeverOverlay and FarmForeverOverlay:IsShown() and FarmForeverFont_goldGame and FarmForeverFont_largeGame,
+    check(FarmForeverOverlay and FarmForeverOverlay:IsShown() and FarmForeverFont_goldOverlay and FarmForeverFont_largeOverlay,
         "the overlay builds with it")
+    -- Picking a typeface changes it everywhere, there and then.
+    local keys = {}
+    for _, c in ipairs(ns.skin.faces()) do keys[c.key] = c.name end
+    check(keys.default and keys.game and keys.narrow and keys.friz, "there are typefaces to pick from")
+    ns.setFont("friz")
+    check(own.file == "Fonts\\FRIZQT__.TTF" and menu.file == own.file and own.size == menu.size, "a picked font goes on the window and the overlay")
+    ns.setFont("narrow")
+    check(menu.file == "Fonts\\ARIALN.TTF" and menu.size == own.size, "narrow is at the full size")
+    -- Fonts another addon shares.
+    LibStub = setmetatable({}, { __call = function(_, name)
+        return name == "LibSharedMedia-3.0" and { List = function() return { "Shared One" } end,
+            Fetch = function(_, kind, which) return kind == "font" and which == "Shared One" and "Shared/One.ttf" or nil end } or nil
+    end })
+    keys = {}
+    for _, c in ipairs(ns.skin.faces()) do keys[c.key] = c.name end
+    check(keys["lsm:Shared One"] == "Shared One", "shared fonts are listed")
+    ns.setFont("lsm:Shared One")
+    check(own.file == "Shared/One.ttf" and menu.file == "Shared/One.ttf", "and can be picked")
+    LibStub = nil
+    ns.skin.fontsChanged()
+    check(own.file == game, "a shared font that's gone falls back to the game's")
+    ns.setFont("default")
+    check(own.file == "Fonts\\ARIALN.TTF" and menu.file == game, "default is back to each one's own")
+    -- The classic look keeps the game's fonts and sizes until a typeface is picked.
     ns.db.settings.theme = "classic"
-    check(ns.skin.font("small", true) == "GameFontHighlightSmall", "classic is the game's fonts either way")
-    CreateFont, GameFontHighlight, GameFontHighlightSmall = nil, nil, nil
+    ns.skin.fontsChanged()
+    check(own.file == game and own.size == 10 and menu.file == game, "classic is the game's fonts")
+    ns.setFont("narrow")
+    check(own.file == "Fonts\\ARIALN.TTF" and own.size == 10, "or the one picked, at the game's size")
+    ns.db.settings.theme, ns.db.settings.font = "modern", "default"
+    -- Text size: the window and the overlay are drawn bigger whole.
+    local scales = {}
+    FarmForeverOverlay.SetScale = function(_, v) scales.overlay = v end
+    SlashCmdList.FARMFOREVER("")
+    FarmForeverFrame.SetScale = function(_, v) scales.window = v end
+    ns.db.settings.overlayScale = 1.2
+    ns.setTextSize(1.25)
+    check(scales.window == 1.25 and math.abs(scales.overlay - 1.5) < 1e-9, "text size scales the window, and the overlay on top of its own size")
+    ns.db.settings.textSize = 9
+    check(ns.skin.textScale() == 1.5, "within reason")
+    SlashCmdList.FARMFOREVER("settings")
+    check(FarmForeverSettingsWindow:IsShown(), "and the settings open with the font picker in them")
+    CreateFont = nil
+    for _, name in ipairs(GAME) do _G[name] = nil end
+end)
+
+test("gathering leaves out the professions you don't have, unless asked", function()
+    local W, ns = fresh()
+    ns.data = { items = {}, mobs = {}, spots = {},
+        objects = { [1731] = { "Copper Vein", "Mining", 1, { 2770, 100 } }, [1617] = { "Silverleaf", "Herbalism", 1, { 765, 100 } },
+            [324] = { "Small Thorium Vein", "Mining", 245, { 2770, 100 } } },
+        nodes = { { 1429, 2, 2, 0.25, 0.25, { 1731, 6, 300, 1617, 6, 300 } }, { 1429, 6, 6, 0.65, 0.65, { 1617, 6, 300 } } } }
+    W.items[2770] = { name = "Copper Ore", quality = 1, sell = 5 }
+    W.items[765] = { name = "Silverleaf", quality = 1, sell = 50 }
+    local G = ns.gather
+    local miner, nobody = { profs = { Mining = 40, Skinning = 150 } }, { profs = { Skinning = 150 } }
+    local function byKey(me, opts)
+        local keys = {}
+        for _, r in ipairs(G.spots(ns.db, ns.char, me, ns.price, opts)) do keys[r.key] = r end
+        return keys
+    end
+    local all = byKey(miner, { showUnsafe = true })
+    check(all["1429:2:2"] and all["1429:2:2"].status == "no" and all["1429:6:6"], "asked for, herbs are there and marked")
+    local own = byKey(miner, { showUnsafe = true, hideOthers = true })
+    check(own["1429:2:2"] and own["1429:2:2"].status == "ok" and not own["1429:6:6"], "left out, a miner's list is of ore he can mine")
+    check(#own["1429:2:2"].names == 1 and own["1429:2:2"].names[1] == "Copper Vein" and not own["1429:2:2"].needs.Herbalism,
+        "a spot with both is judged on its ore")
+    check(own["1429:2:2"].theory < all["1429:2:2"].theory, "and worth what the ore is, not the herbs too")
+    local none = byKey(nobody, { showUnsafe = true, hideOthers = true })
+    check(none["1429:2:2"] and none["1429:6:6"], "with no gathering profession everything is listed")
+    -- In the window: the tick, and the skill picker stops where the nodes do.
+    ns.char.stats.profs = miner.profs
+    ns.readStats = function() return ns.char.stats end
+    ns.db.settings.tab, ns.db.settings.showUnsafe = "gather", true
+    SlashCmdList.FARMFOREVER("")
+    local function shown()
+        local keys = {}
+        for _, r in ipairs(ns._ui.rows()) do keys[r.key] = r end
+        return keys
+    end
+    check(shown()["1429:2:2"] and not shown()["1429:6:6"] and FarmForeverFrame.othersBox:IsShown(), "herbs are out of the window to start with")
+    ns.db.settings.gatherOthers = true
+    ns.refresh()
+    check(shown()["1429:6:6"], "and in it with Other professions ticked")
+    ns.setViewSkill(600)
+    check(ns.maxViewSkill() == 250 and ns.cardList()[3][1] == "Showing skill 250", "the skill picker stops at the most any node needs: " .. tostring(ns.cardList()[3][1]))
+    ns.setViewSkill(nil)
 end)
 
 test("the window opens at the first click", function()

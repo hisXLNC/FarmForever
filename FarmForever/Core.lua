@@ -101,7 +101,8 @@ function ns.initDB()
             priceStaleDays = 3, thinWarn = true, bagWarn = true, recap = false, safeOnly = false, zoneOnly = false,
             starredOnly = false, placesRange = "all", theme = "modern",
             ovToday = true, ovSplit = true, ovPace = true, ovSpot = true, ovBetter = true, ovBags = true, ovPriceAge = true, placesKeep = 30, placesKeepStep = 5, elites = false,
-            suggest = true, minimapButton = true, minimapAngle = 200, announce = true, overlayDrops = true },
+            suggest = true, minimapButton = true, minimapAngle = 200, announce = true, overlayDrops = true,
+            font = "default", textSize = 1, gatherOthers = false },
     })
     ns.db = FarmForeverDB
     local name, realm = ns.call(UnitFullName, "player")
@@ -236,30 +237,123 @@ local FONTS = {
     gold = { "GameFontNormal", 12.5, 1, 0.82, 0 }, goldSmall = { "GameFontNormalSmall", 11.5, 0.72, 0.72, 0.74 },
     large = { "GameFontNormalLarge", 16, 1, 0.82, 0 }, huge = { "GameFontNormalHuge", 19, 1, 1, 1 },
 }
-local made = {}
--- font gives the font for a kind of text. With game set it's in the game's own typeface, the
--- one its menus are in (so the overlay matches the menu a right click on it opens), a point
--- smaller as that face runs wider.
-function SK.font(kind, game)
+-- The typefaces to pick from in Settings. "default" is each look's own: narrow in the modern
+-- window, the game's own on the overlay (so it matches the menu a right click on it opens)
+-- and all through the classic look.
+local NARROW = "Fonts\\ARIALN.TTF"
+local FACES = {
+    { "default", "Default" }, { "game", "The game's own" }, { "narrow", "Arial Narrow", NARROW },
+    { "friz", "Friz Quadrata", "Fonts\\FRIZQT__.TTF" }, { "morpheus", "Morpheus", "Fonts\\MORPHEUS.TTF" },
+    { "skurri", "Skurri", "Fonts\\SKURRI.TTF" },
+}
+
+-- media is the font library other addons share, when one of them brought it along.
+local function media()
+    local ok, lib = pcall(function() return LibStub and LibStub("LibSharedMedia-3.0", true) end)
+    return ok and type(lib) == "table" and lib or nil
+end
+
+-- faces lists the typefaces there are: the game's, and any the shared font library has.
+function SK.faces()
+    local list = {}
+    for _, f in ipairs(FACES) do list[#list + 1] = { key = f[1], name = f[2] } end
+    local lib = media()
+    if lib and lib.List then
+        local ok, names = pcall(lib.List, lib, "font")
+        for _, name in ipairs(ok and type(names) == "table" and names or {}) do
+            list[#list + 1] = { key = "lsm:" .. name, name = name }
+        end
+    end
+    return list
+end
+
+-- face is the font file text is drawn in; nil leaves the game's font for it as it is.
+function SK.face(overlay)
+    local key = ns.db and ns.db.settings.font or "default"
+    if key == "default" then
+        if not SK.modern() then return nil end
+        key = overlay and "game" or "narrow"
+    end
+    for _, f in ipairs(FACES) do
+        if f[1] == key and f[3] then return f[3] end
+    end
+    local name = tostring(key):match("^lsm:(.+)$")
+    local lib = name and media()
+    if lib and lib.Fetch then
+        local ok, file = pcall(lib.Fetch, lib, "font", name, true)
+        if ok and type(file) == "string" then return file end
+    end
+    return GameFontHighlight and (GameFontHighlight:GetFont()) or nil
+end
+
+-- paint sets one of FarmForever's fonts up: the game's font for that kind of text, in the
+-- typeface that's picked, and in the modern look at its own size and colour.
+local made, fonts = {}, {}
+local function paint(name, d, overlay)
+    local f, from = _G[name], _G[d[1]]
+    f:CopyFontObject(from)
+    local file, size, flags = from:GetFont()
+    local face = SK.face(overlay)
+    if SK.modern() then
+        -- The modern sizes are for Arial Narrow; other faces run wider, so a point smaller.
+        size, flags = d[2], ""
+        if face and face:upper() ~= NARROW:upper() then size = size - 1 end
+    end
+    if face then
+        f:SetFont(face, size, flags or "")
+        if not f:GetFont() then -- a client without that font file
+            f:CopyFontObject(from)
+            if SK.modern() and file then f:SetFont(file, size, "") end
+        end
+    end
+    if SK.modern() then
+        f:SetTextColor(d[3], d[4], d[5])
+        f:SetShadowOffset(1, -1)
+        f:SetShadowColor(0, 0, 0, 0.9)
+    end
+end
+
+-- font gives the font for a kind of text; overlay says it's for the overlay, whose default
+-- typeface is the game's own.
+function SK.font(kind, overlay)
     local d = FONTS[kind] or FONTS.normal
-    if not SK.modern() or not CreateFont then return d[1] end
-    local name = "FarmForeverFont_" .. kind .. (game and "Game" or "")
+    if not CreateFont or not _G[d[1]] then return d[1] end
+    local name = "FarmForeverFont_" .. kind .. (overlay and "Overlay" or "")
     if made[name] == nil then
         made[name] = pcall(function()
-            local f = CreateFont(name)
-            f:CopyFontObject(_G[d[1]])
-            if game then
-                f:SetFont((GameFontHighlight:GetFont()), d[2] - 1, "")
-            else
-                f:SetFont("Fonts\\ARIALN.TTF", d[2], "")
-            end
-            if not f:GetFont() then f:CopyFontObject(_G[d[1]]) end -- a client without that font file
-            f:SetTextColor(d[3], d[4], d[5])
-            f:SetShadowOffset(1, -1)
-            f:SetShadowColor(0, 0, 0, 0.9)
+            CreateFont(name)
+            paint(name, d, overlay)
         end) and _G[name] ~= nil
+        if made[name] then fonts[#fonts + 1] = { name, d, overlay } end
     end
     return made[name] and name or d[1]
+end
+
+-- fontsChanged draws everything again in the typeface that's now picked: text follows its font.
+function SK.fontsChanged()
+    for _, m in ipairs(fonts) do pcall(paint, m[1], m[2], m[3]) end
+end
+
+-- textScale is how big FarmForever's text is drawn (1 is as designed). The window and the
+-- overlay are scaled by it whole, so what's in them still fits.
+function SK.textScale()
+    local v = ns.db and tonumber(ns.db.settings.textSize) or 1
+    return math.max(0.7, math.min(1.5, v))
+end
+
+-- setFont picks the typeface, there and then.
+function ns.setFont(key)
+    ns.db.settings.font = key
+    SK.fontsChanged()
+    if ns.overlayUpdate then ns.overlayUpdate() end
+    if ns.refreshSoon then ns.refreshSoon() end
+end
+
+-- setTextSize picks how big the text is.
+function ns.setTextSize(v)
+    ns.db.settings.textSize = v
+    if ns.overlayLook then ns.overlayLook() end
+    if ns.windowLook then ns.windowLook() end
 end
 
 -- border draws a one-pixel edge around a frame.

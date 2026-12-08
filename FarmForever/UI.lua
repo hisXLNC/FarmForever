@@ -86,8 +86,21 @@ local function gatherStats()
     return g
 end
 
+-- maxSkill is as far as the skill picker goes: the most skill any node in the game database
+-- needs (to the 25 above it), as nothing more opens up past that.
+local function maxSkill()
+    local profs, top = {}, 0
+    for _, prof in ipairs(viewProfs()) do profs[prof] = true end
+    for _, o in pairs(ns.data and ns.data.objects or {}) do
+        if o[2] and profs[o[2]] and (o[3] or 0) > top then top = o[3] end
+    end
+    if top == 0 then top = 300 end
+    return math.max(math.ceil(top / 25) * 25, ownSkill())
+end
+ns.maxViewSkill = maxSkill
+
 function ns.setViewSkill(skill)
-    if skill then skill = math.max(1, math.min(600, math.floor(skill))) end
+    if skill then skill = math.max(1, math.min(maxSkill(), math.floor(skill))) end
     viewSkill, scroll = skill, 0
     ns.refresh()
 end
@@ -905,6 +918,11 @@ finish = function()
         ns.skin.active(b, b.range == (ns.db.settings.placesRange or "all"))
     end
     for _, w in ipairs(levelWidgets) do w:SetShown(tab() == "spots" or tab() == "dungeons" or tab() == "gather") end
+    local others = rawget(frame, "othersBox")
+    if others then
+        others:SetShown(tab() == "gather")
+        others:SetChecked(ns.db.settings.gatherOthers and true or false)
+    end
     if levelLabel then levelLabel:SetText(tab() == "gather" and "If skill were" or "For level") end
     if mineButton and not (tab() == "spots" or tab() == "dungeons" or tab() == "gather") then mineButton:Hide() end
     unsafeBox:SetChecked(ns.db.settings.showUnsafe)
@@ -966,6 +984,7 @@ function ns.refresh()
     if tab() == "dungeons" then
         raw = ns.rank.dungeons(ns.db, ns.char, s, ns.price)
     elseif tab() == "gather" then
+        opts.hideOthers = not ns.db.settings.gatherOthers
         raw = ns.gather.spots(ns.db, ns.char, gatherStats(), ns.price, opts)
     elseif tab() == "history" then
         raw = historyRows()
@@ -1036,6 +1055,7 @@ end
 local function build()
     local f = ns.skin.window("FarmForeverFrame", "FarmForever |cffaaaaaav" .. ns.VERSION .. "|r")
     frame = f
+    f:SetScale(ns.skin.textScale())
     f:SetSize(W, ns.db.settings.winH or H)
     f:SetPoint("CENTER")
     f:SetFrameStrata("HIGH")
@@ -1232,13 +1252,35 @@ local function build()
     levelBox:EnableMouseWheel(true)
     levelBox:SetScript("OnMouseWheel", function(_, delta) step(delta) end)
     levelWidgets = { levelLabel, down, levelBox, up }
+
+    -- Gathering: nodes of a profession you don't have are left out unless this is ticked.
+    local others = ns.skin.check(f)
+    others:SetSize(24, 24)
+    others:SetPoint("TOPLEFT", 812, BAR2_Y + 1)
+    local othersLabel = others:CreateFontString(nil, "OVERLAY", ns.skin.font("small"))
+    othersLabel:SetPoint("LEFT", others, "RIGHT", 0, 0)
+    othersLabel:SetText("Other professions")
+    others:SetScript("OnClick", function(self)
+        ns.db.settings.gatherOthers = self:GetChecked() and true or false
+        scroll = 0
+        ns.refresh()
+    end)
+    others:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Off: only the nodes of the gathering professions you have, so a miner sees ore and no herbs. A spot with both is judged on what you can gather there.", 1, 1, 1, true)
+        GameTooltip:AddLine("On: every profession's nodes, with the ones you can't gather marked (tick 'Show can't farm' to list the spots that are all theirs).", 0.7, 0.7, 0.7, true)
+        GameTooltip:Show()
+    end)
+    others:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    others:Hide()
+    f.othersBox = others
     for _, w in ipairs({ down, up, levelBox, mineButton }) do
         w:HookScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
             if tab() == "gather" then
                 local profs = table.concat(viewProfs(), " and ")
                 GameTooltip:AddLine("Gathering spots at another skill")
-                GameTooltip:AddLine(("Shows what you could gather if your %s skill were the number here, to see what opens up as it goes up. Type a skill and press Enter, use the arrows (25 at a time), or scroll the mouse wheel here. Mine goes back to your own skill."):format(profs), 1, 1, 1, true)
+                GameTooltip:AddLine(("Shows what you could gather if your %s skill were the number here, to see what opens up as it goes up. Type a skill and press Enter, use the arrows (25 at a time), or scroll the mouse wheel here. It goes up to %d, the most any node needs. Mine goes back to your own skill."):format(profs, maxSkill()), 1, 1, 1, true)
                 GameTooltip:AddLine("It only counts the gathering professions you have; with neither Mining nor Herbalism it shows both.", 0.7, 0.7, 0.7, true)
                 GameTooltip:Show()
                 return
@@ -1415,6 +1457,11 @@ local function build()
     -- A new frame starts out shown. Hidden here, the first click opens it (and fills it in)
     -- rather than closing a window nobody has seen yet.
     f:Hide()
+end
+
+-- windowLook draws the window at the text size that's picked.
+function ns.windowLook()
+    if frame then frame:SetScale(ns.skin.textScale()) end
 end
 
 function FarmForever_Toggle()

@@ -153,6 +153,23 @@ end
 -- spots ranks gathering spots: rows like farm spots, with node names instead of mobs.
 function G.spots(db, char, me, price, opts)
     opts = opts or {}
+    -- hideOthers leaves out the nodes of a gathering profession you don't have, so a miner's
+    -- list is of ore: a spot with herbs too is judged on its ore, and one with only herbs
+    -- isn't listed. With no gathering profession there's nothing to go by, so all are kept.
+    local mine
+    if opts.hideOthers then
+        for _, prof in ipairs({ "Mining", "Herbalism" }) do
+            if me.profs and me.profs[prof] then
+                mine = mine or {}
+                mine[prof] = true
+            end
+        end
+    end
+    local function other(obj)
+        if not mine then return false end
+        local o = ns.data and ns.data.objects and ns.data.objects[obj]
+        return (o and o[2] and not mine[o[2]]) and true or false
+    end
     local spots = {}
     local function spot(map, cx, cy)
         local key = ns.spotKey(map, cx, cy)
@@ -164,6 +181,7 @@ function G.spots(db, char, me, price, opts)
         return s
     end
     local function add(r, sender)
+        if other(r.obj) then return end
         local s = spot(r.map, r.cx, r.cy)
         s.objs[r.obj] = (s.objs[r.obj] or 0) + r.nodes
         s.nodes = s.nodes + r.nodes
@@ -186,13 +204,17 @@ function G.spots(db, char, me, price, opts)
     for _, n in ipairs(data and data.nodes or {}) do
         local map = ns.dataMap(n[1])
         if map then
-            local s = spot(map, n[2], n[3])
-            s.mx, s.my = n[4], n[5]
-            s.spawns = {}
-            local list = n[6]
+            local list, spawns = n[6], {}
             for i = 1, #list, 3 do
-                s.spawns[#s.spawns + 1] = { obj = list[i], count = list[i + 1], respawn = list[i + 2] }
-                s.objs[list[i]] = s.objs[list[i]] or 0
+                if not other(list[i]) then
+                    spawns[#spawns + 1] = { obj = list[i], count = list[i + 1], respawn = list[i + 2] }
+                end
+            end
+            if #spawns > 0 then
+                local s = spot(map, n[2], n[3])
+                s.mx, s.my = n[4], n[5]
+                s.spawns = spawns
+                for _, sp in ipairs(spawns) do s.objs[sp.obj] = s.objs[sp.obj] or 0 end
             end
         end
     end
