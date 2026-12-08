@@ -140,12 +140,12 @@ function P.worth(id)
         return w
     end
     if ns.db.settings.vendorOnly or not quality or quality == 0 then return w end
-    local ah, _, from, supply = P.auctionPrice(id)
+    local ah, at, from, supply = P.auctionPrice(id)
     if not ah then
         w.why = "no auction house price yet"
         return w
     end
-    w.ah, w.from, w.supply = ah, from, supply
+    w.ah, w.from, w.supply, w.t = ah, from, supply, at
     w.keep = P.sellable(w.supply)
     w.net = ah * (1 - P.AH_CUT) * w.keep
     if w.net > vendor then
@@ -335,6 +335,31 @@ local function ago(t)
     if s < 3600 then return math.max(1, math.floor(s / 60)) .. " min ago" end
     if s < 2 * DAY then return math.floor(s / 3600) .. " h ago" end
     return math.floor(s / DAY) .. " days ago"
+end
+
+-- age says how old something is, in a word: "40m", "5h", "6d".
+function P.age(t)
+    local s = math.max(0, time() - t)
+    if s < 3600 then return math.max(1, math.floor(s / 60)) .. "m" end
+    if s < 2 * DAY then return math.floor(s / 3600) .. "h" end
+    return math.floor(s / DAY) .. "d"
+end
+
+-- mark is the warning that goes after an item's auction price: that the price is old (past
+-- the days set in Settings), or that few are for sale, so it may not sell at that. With
+-- thinOnly, just the second. Nothing for an item valued at its vendor price.
+P.THIN = 5
+function P.mark(id, thinOnly)
+    local w = P.worth(id)
+    if not w or not w.onAH then return "" end
+    local st = ns.db.settings
+    if st.thinWarn ~= false and w.supply and w.supply <= P.THIN then
+        return ("|cffffaa33 · %d listed|r"):format(w.supply)
+    end
+    if not thinOnly and w.t and time() - w.t > (st.priceStaleDays or 3) * DAY then
+        return "|cff888888 · " .. P.age(w.t) .. " old|r"
+    end
+    return ""
 end
 
 -- priceSource says where prices come from, for the window.

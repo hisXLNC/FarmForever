@@ -141,9 +141,10 @@ function ns.overlayDrops(s, here)
     return list, junk
 end
 
-local function shortItem(e)
+local function shortItem(e, most)
     local name = e.name or ("item " .. e.id)
-    if #name > 22 then name = name:sub(1, 21) .. "." end
+    most = most or 22
+    if #name > most then name = name:sub(1, most - 1) .. "." end
     local color = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[e.quality]
     return (color and color.hex or "|cffffffff") .. name .. "|r"
 end
@@ -178,13 +179,28 @@ function ns.overlayRows()
         local elapsed = math.max(60, time() - s.start)
         rate, clock = value / elapsed * 3600, duration(time() - s.start)
         add("Gained", GOLD .. "~" .. C.money(value) .. "|r" .. DIM .. " · " .. C.money(rate) .. " an hour|r", nil, "gained")
-        add("", DIM .. C.money(coin) .. " coin + ~" .. C.money(items) .. " items|r", nil, "split")
+        -- Drawn large: what you've gained on the left, the rate on the right.
+        rows[#rows].big = { GOLD .. "~" .. C.money(value) .. "|r", GOLD .. C.money(rate) .. "|r" .. DIM .. "/h|r" }
+        add(nil, DIM .. C.money(coin) .. " coin + ~" .. C.money(items) .. " items|r", nil, "split")
         local today = gainedToday(s)
         if today > value + 0.5 then add("Today", GOLD .. "~" .. C.money(today) .. "|r", nil, "today") end
     else
         add("", DIM .. "Kill and loot something to start a session.|r", nil, "start")
         local today = gainedToday(nil)
         if today > 0 then add("Today", GOLD .. "~" .. C.money(today) .. "|r", nil, "today") end
+    end
+    -- Your gold goal for the day, when you've set one: how far along, and how long at this rate.
+    local goal = (ns.db.settings.goalGold or 0) * 10000
+    if goal > 0 then
+        local today = gainedToday(s)
+        local text = GOLD .. C.money(today) .. "|r" .. DIM .. " of " .. C.money(goal) .. "|r"
+        if today >= goal then
+            text = text .. GOOD .. " · reached|r"
+        elseif rate and rate > 0 then
+            text = text .. DIM .. " · " .. duration((goal - today) / rate * 3600) .. " to go|r"
+        end
+        add("Goal", text, nil, "goal")
+        rows[#rows].frac = math.max(0, math.min(1, today / goal))
     end
     sep()
     -- How fast you're killing, against how fast you could.
@@ -218,7 +234,7 @@ function ns.overlayRows()
     -- A better place you can farm, if one makes at least a fifth more.
     local mine = here and here.expected or 0
     for _, row in ipairs(ranked()) do
-        if row.status ~= "no" and row.key ~= (here and here.key) then
+        if row.status ~= "no" and row.key ~= (here and here.key) and not (ns.char.hidden and ns.char.hidden[row.key]) then
             if row.expected > mine * 1.2 and row.expected > 0 then
                 local x, y = row.x or (row.cx + 0.5) / ns.GRID, row.y or (row.cy + 0.5) / ns.GRID
                 add("Better", ("%s %d, %d · %s%s/h|r"):format(ns.mapName(row.map), x * 100 + 0.5, y * 100 + 0.5,
@@ -244,13 +260,51 @@ function ns.overlayRows()
                         price = price .. (dp < 0 and BAD or GOOD) .. (" %+d%%|r"):format(dp * 100 + (dp < 0 and -0.5 or 0.5))
                     end
                 end
-                add(nil, shortItem(e), { e.got and tostring(e.got) or DIM .. "-|r", chance, price }, "drop")
+                local mark = ns.prices.mark and ns.prices.mark(e.id, true) or ""
+                add(nil, shortItem(e, mark ~= "" and 13 or nil) .. mark, { e.got and tostring(e.got) or DIM .. "-|r", chance, price }, "drop")
             end
             if junk > 0 then add(nil, DIM .. "Vendor trash|r", { "", "", DIM .. C.money(junk) .. "|r" }, "junk") end
         end
     end
     if rows[#rows] and rows[#rows].sep then rows[#rows] = nil end
+    -- Last: room left in your bags, and how old your auction prices are.
+    local free = ns.bagsFree and ns.bagsFree()
+    local scanned = not ns.db.settings.vendorOnly and ns.prices.book().scanned
+    if free or scanned then
+        sep()
+        local left = free and ((free <= 3 and WARN or DIM) .. "Bags " .. free .. " free|r") or ""
+        local right = ""
+        if scanned then
+            local old = time() - scanned > (ns.db.settings.priceStaleDays or 3) * 86400
+            right = (old and WARN or DIM) .. "Prices " .. ns.prices.age(scanned) .. " old|r"
+        end
+        add(nil, left, nil, "foot")
+        rows[#rows].right = right
+    end
     return rows, here, clock
+end
+
+-- overlayCompact is the one line the overlay shrinks to when it's set to compact: what you've
+-- gained, the rate, and how long the session has gone on.
+function ns.overlayCompact()
+    local s = ns.session()
+    if not s then
+        local today = gainedToday(nil)
+        return "FarmForever", today > 0 and (DIM .. "today |r" .. GOLD .. "~" .. C.money(today) .. "|r") or "", ""
+    end
+    local value = sessionValue(s)
+    local rate = value / math.max(60, time() - s.start) * 3600
+    return GOLD .. "~" .. C.money(value) .. "|r" .. DIM .. " gained|r", GOLD .. C.money(rate) .. "|r" .. DIM .. "/h|r",
+        DIM .. duration(time() - s.start) .. "|r"
+end
+
+-- placeTitle names where you are, for the top of the overlay.
+local function placeTitle()
+    local zone = ns.call(GetRealZoneText) or ns.call(GetZoneText)
+    local sub = ns.call(GetSubZoneText) or ""
+    if not zone or zone == "" then return "FarmForever" end
+    if sub ~= "" and sub ~= zone then return zone .. " · " .. sub end
+    return zone
 end
 
 -- overlayLines is the same as plain lines of text, for tests and for reading at a glance.
@@ -262,6 +316,7 @@ function ns.overlayLines()
             if r.label and r.label ~= "" then parts[#parts + 1] = r.label end
             parts[#parts + 1] = r.text
             for _, c in ipairs(r.cols or {}) do if c ~= "" then parts[#parts + 1] = c end end
+            if r.right and r.right ~= "" then parts[#parts + 1] = r.right end
             lines[#lines + 1] = table.concat(parts, "  ")
         end
     end
@@ -301,22 +356,43 @@ function ns.setOverlayClickThrough(on)
 end
 
 -- Layout, in pixels: the overlay's width, the label column, and the drop columns from the right.
-local WIDTH, PAD, ROW, SEP = 300, 8, 15, 7
+local WIDTH, PAD, ROW, SEP, BIG = 320, 8, 15, 7, 21
 local LABEL = 50
 local COLS = { { right = 72 + 46, width = 26 }, { right = 72, width = 44 }, { right = 0, width = 68 } } -- got, drop, each
-local MAX_ROWS = 18
+local MAX_ROWS = 22
 
 local here -- the spot you're in, for the tooltip
 
+-- Compact shows one line until the mouse is over the overlay.
+local function compactNow()
+    if not ns.db.settings.overlayCompact then return false end
+    return not (o.IsMouseOver and o:IsMouseOver() == true)
+end
+
 local function update()
     if not o or not o:IsShown() then return end
+    o.big[1]:Hide() o.big[2]:Hide() o.goalBack:Hide() o.goalFill:Hide()
+    if compactNow() then
+        local left, mid, right = ns.overlayCompact()
+        o.title:SetText(left)
+        o.mid:SetText(mid)
+        o.clock:SetText(right)
+        for _, r in ipairs(o.rows) do
+            r.label:Hide() r.text:Hide() r.line:Hide() r.right:Hide()
+            for _, c in ipairs(r.cols) do c:Hide() end
+        end
+        o:SetHeight(24)
+        return
+    end
     local rows, at, clock = ns.overlayRows()
     here = at
+    o.title:SetText(placeTitle())
+    o.mid:SetText("")
     o.clock:SetText(clock and (DIM .. clock .. "|r") or "")
     local y = -24
     for i, r in ipairs(o.rows) do
         local row = rows[i]
-        r.label:Hide() r.text:Hide() r.line:Hide()
+        r.label:Hide() r.text:Hide() r.line:Hide() r.right:Hide()
         for _, c in ipairs(r.cols) do c:Hide() end
         if row and row.sep then
             r.line:ClearAllPoints()
@@ -324,7 +400,31 @@ local function update()
             r.line:SetPoint("TOPRIGHT", -PAD, y - 3)
             r.line:Show()
             y = y - SEP
+        elseif row and row.big then
+            o.big[1]:ClearAllPoints()
+            o.big[1]:SetPoint("TOPLEFT", PAD, y)
+            o.big[1]:SetText(row.big[1])
+            o.big[1]:Show()
+            o.big[2]:ClearAllPoints()
+            o.big[2]:SetPoint("TOPRIGHT", -PAD, y)
+            o.big[2]:SetText(row.big[2])
+            o.big[2]:Show()
+            y = y - BIG
         elseif row then
+            if row.frac then
+                -- The goal's bar, above its line.
+                o.goalBack:ClearAllPoints()
+                o.goalBack:SetPoint("TOPLEFT", PAD, y - 2)
+                o.goalBack:SetSize(WIDTH - 2 * PAD, 5)
+                o.goalBack:Show()
+                if row.frac > 0 then
+                    o.goalFill:ClearAllPoints()
+                    o.goalFill:SetPoint("TOPLEFT", PAD, y - 2)
+                    o.goalFill:SetSize(math.max(1, (WIDTH - 2 * PAD) * row.frac), 5)
+                    o.goalFill:Show()
+                end
+                y = y - 10
+            end
             local left = PAD
             if row.label then
                 r.label:ClearAllPoints()
@@ -342,6 +442,13 @@ local function update()
                     c:Show()
                 end
                 right = WIDTH - PAD - COLS[1].right - COLS[1].width - 4
+            end
+            if row.right then
+                r.right:ClearAllPoints()
+                r.right:SetPoint("TOPRIGHT", -PAD, y)
+                r.right:SetText(row.right)
+                r.right:Show()
+                right = WIDTH / 2
             end
             r.text:ClearAllPoints()
             r.text:SetPoint("TOPLEFT", left, y)
@@ -363,6 +470,10 @@ local function menu()
             root:CreateCheckbox("Lock in place", function() return ns.db.settings.overlayLocked end, function()
                 ns.db.settings.overlayLocked = not ns.db.settings.overlayLocked
                 ns.overlayLook()
+            end)
+            root:CreateCheckbox("Compact (one line until you hover)", function() return ns.db.settings.overlayCompact end, function()
+                ns.db.settings.overlayCompact = not ns.db.settings.overlayCompact
+                update()
             end)
             root:CreateCheckbox("Click through (hold Alt to use it)", function() return ns.db.settings.overlayClickThrough end, function()
                 ns.setOverlayClickThrough(not ns.db.settings.overlayClickThrough)
@@ -406,7 +517,17 @@ local function build()
     local title = o:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     title:SetPoint("TOPLEFT", PAD, -6)
     title:SetText("FarmForever")
+    title:SetJustifyH("LEFT")
+    title:SetWidth(WIDTH - 2 * PAD - 62)
+    title:SetWordWrap(false)
     o.title = title
+    o.mid = o:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    o.mid:SetPoint("TOP", 20, -6)
+    o.big = { o:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge"), o:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge") }
+    o.goalBack = o:CreateTexture(nil, "ARTWORK")
+    o.goalBack:SetColorTexture(1, 1, 1, 0.12)
+    o.goalFill = o:CreateTexture(nil, "OVERLAY")
+    o.goalFill:SetColorTexture(1, 0.82, 0, 0.9)
     o.clock = o:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     o.clock:SetPoint("TOPRIGHT", -PAD, -8)
     o.rows = {}
@@ -423,6 +544,8 @@ local function build()
             c:SetWidth(COLS[k].width)
             r.cols[k] = c
         end
+        r.right = o:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.right:SetJustifyH("RIGHT")
         r.line = o:CreateTexture(nil, "ARTWORK")
         r.line:SetHeight(1)
         r.line:SetColorTexture(1, 1, 1, 0.12)
@@ -447,8 +570,20 @@ local function build()
     o:SetScript("OnEnter", ns.overlayTooltip)
     o:SetScript("OnLeave", function() GameTooltip:Hide() end)
     o:SetScript("OnShow", update)
+    -- Compact: open up as soon as the mouse is over it, and close again when it leaves.
+    local waited, over = 0, false
+    o:SetScript("OnUpdate", function(self, dt)
+        waited = waited + (dt or 0)
+        if waited < 0.15 then return end
+        waited = 0
+        if not ns.db.settings.overlayCompact then return end
+        local now = self:IsMouseOver() == true
+        if now ~= over then over = now update() end
+    end)
     C_Timer.NewTicker(2, update)
 end
+
+ns.overlayUpdate = function() update() end
 
 function ns.setOverlay(on)
     ns.db.settings.overlay = on

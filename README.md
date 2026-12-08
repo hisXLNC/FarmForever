@@ -49,6 +49,10 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
 ## Using it
 
 - `/ff` opens the window, which has **Farm spots**, **Gathering**, **Dungeons**, **History** and **Places** tabs.
+  - **Cards** under the tabs sum up what the tab shows: the best spot for you now, the spot you're in and your kill speed; on History, today, the last 7 days, your best session and your average.
+  - **Search** the farm spots and gathering spots by place, mob or what drops, and narrow them with **Safe only**, **This zone** and **Starred**.
+  - **Star** a spot (click its star, or right-click the row) to keep it at the top. Right-click a row to **hide** a spot you don't want suggested; `/ff unhide` or Settings > Farming brings hidden spots back.
+  - Next to a price, an orange **3 listed** means few are for sale, so it may sell slowly or for less, and a grey **6d old** means the price hasn't been seen for that long (Settings > Prices sets how old counts).
   - **Gathering** ranks herb and ore spots the same way, from what you and others gathered and every node in the game database, and marks the ones that need more skill than you have.
   - **History** lists your past sessions: where, how long, how many kills and what you made an hour.
   - **Places** is a log of the time you spend in each place (zone and subzone), day by day, with your kills there and what you gained (coin, and items at what they sold for when you looted them). Time away (AFK) isn't counted. Settings > Your data sets how long it's kept: from today only to a year, or forever (30 days to start with).
@@ -58,18 +62,23 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
   - Hover a spot to see what to farm there, its main drops at your prices and how those prices moved this week.
   - **For level** shows where to farm at another level. Type a level, use the arrows, or scroll the mouse wheel over it; **Mine** goes back to yours. FarmForever imagines you geared as well for that level as you are now, so mobs of that level take about as long to kill as mobs of your level do now: your damage, health and armor are multiplied by how much more health that level's mobs have. Those figures are shown in blue and marked *imagined*, the columns say which level they're for, and the top line compares the imagined damage with yours. *You made* then shows what you made when you were about that level. The overlay and chat suggestions always stay on your real level.
   - Click a column heading to sort by it. Drag the edge of a heading to resize that column (double-click the edge to reset it); the window widens with it. Drag the bottom-right corner to make the list taller.
-- **The overlay** is a small panel you can drag anywhere, with the session's time by its title. Each row has a label:
+- **The overlay** is a small panel you can drag anywhere, with where you are and the session's time on top, then what you've gained and your gold an hour in large figures. Each row has a label:
   - **Gained:** what you've gained this session, roughly (the coin you looted plus the items at what they sell for now), how much an hour, and the coin and items apart
   - **Today:** all you've gained today
+  - **Goal:** when you set a gold goal for the day (Settings > Overlay, or `/ff goal 500`), a bar shows how far along you are and how long it'll take at your rate
   - **Pace:** your kills and how long each takes, against how long it could
   - **Spot:** how you're doing against the spot's estimate; hover the overlay to see what the estimate is made of
   - **Better:** a better spot nearby, if there is one
   - **Drops here:** a table of the mats that drop from the mobs you're killing now (the ones you've killed in the last 3 minutes): how many you got, the chance a kill drops each, what each sells for, and how its price moved this week. Grey vendor trash is added up on one line.
+  - **Last line:** the room left in your bags, and how old your auction prices are
+  Set it to **compact** (Settings > Overlay, its right-click menu, or `/ff compact`) and it shrinks to one line, with what you've gained, the rate and the time, until the mouse is over it.
   Right-click the overlay for options. Set it to click through (in settings, its right-click menu, or `/ff clickthrough`) and the mouse goes to the game behind it; hold Alt to click, drag or right-click it.
 - **The minimap button** opens the window; right-click it for settings, drag it to move it.
-- **Settings:** Esc > Options > AddOns > FarmForever, or `/ff settings`. They cover the overlay's size, opacity and background, clicking through it, auction house reading, vendor-only prices, the time you spend per kill looting and walking, sharing, and forgetting data.
+- **Settings:** Esc > Options > AddOns > FarmForever, or `/ff settings`, in six sections: **Overlay** (what it shows, compact, the gold goal, lock, click through, size, opacity, background), **Farming** (elite mobs, places you can't farm, time per kill, hidden spots), **Prices** (auction house reading, vendor-only prices, how old a price can be, the few-listed warning), **Alerts** (better spots, new spots, bags nearly full, a recap when a session ends, the minimap button), **Sharing** and **Your data**.
 - **More commands:**
   - `/ff overlay` shows or hides the overlay.
+  - `/ff compact` shrinks the overlay to one line, or back. `/ff goal 500` sets a gold goal for the day (0 for none).
+  - `/ff unhide` brings back the spots you hid.
   - `/ff clickthrough` lets clicks go through the overlay to the game, or stops that. Hold Alt to use the overlay while it's on.
   - `/ff go` routes you to the best spot for you right now.
   - `/ff new` starts a new session.

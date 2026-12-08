@@ -504,14 +504,17 @@ function R.dungeons(db, char, me, price)
         if e.you.sec > 0 then
             row.you, row.minutes = e.you.value / e.you.sec * 3600, e.you.sec / e.you.runs / 60
         end
-        local gph, mins, solo = {}, {}, 0
+        local gph, mins, solo, perRun = {}, {}, 0, {}
         for _, p in pairs(e.players) do
             gph[#gph + 1] = p.value / p.sec * 3600
+            perRun[#perRun + 1] = p.value / p.runs
             mins[#mins + 1] = p.sec / p.runs / 60
             solo = solo + p.solo
         end
         row.playersN, row.players, row.playerMinutes, row.solo = #gph, C.median(gph), C.median(mins), solo
         row.expected = row.you or row.players
+        -- What one run makes: yours, else the middle of players like you.
+        row.perRun = e.you.runs > 0 and e.you.value / e.you.runs or C.median(perRun)
         table.sort(e.levels)
         row.minLevel, row.maxLevel = e.levels[1], e.levels[#e.levels]
         if row.expected then rows[#rows + 1] = row end

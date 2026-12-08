@@ -601,7 +601,12 @@ test("logs the time, kills and gold in each place, by day, and forgets old days"
     ns.db.settings.tab = "places"
     SlashCmdList.FARMFOREVER("")
     local rows = ns._ui.placesRows()
-    check(#rows == 2 and rows[1].sub == "Venture Co. Base Camp", "the Places tab lists both, longest first")
+    check(#rows == 3 and rows[1].total and rows[1].n == 2 and rows[2].sub == "Venture Co. Base Camp", "the Places tab lists the day's total, then both, longest first")
+    check(rows[1].sec == rows[2].sec + rows[3].sec, "the total adds them up")
+    ns.char.places["2020-01-02"] = { ["Duskwood|"] = { zone = "Duskwood", sub = "", sec = 600, kills = 0, value = 0 } }
+    check(#ns._ui.placesRows("today") == 3 and #ns._ui.placesRows("week") == 3 and #ns._ui.placesRows("all") == 5, "today, 7 days or all")
+    ns.char.places["2020-01-02"] = nil
+    check(ns.cardList()[1][1] == "Today" and ns.cardList()[3][2]:find("Venture Co. Base Camp", 1, true), "cards sum up today: " .. tostring(ns.cardList()[3][2]))
     check(FarmForeverFrame.footer.text:match("^Today: %d+m in 2 places") and FarmForeverFrame.footer.text:match("for 30 days"),
         "and today's total: " .. tostring(FarmForeverFrame.footer.text))
     -- Old days go when they're older than the setting; 0 keeps them all.
@@ -1171,7 +1176,7 @@ test("history keeps finished sessions", function()
     check(#ns.char.history == 2, "a 1-kill session isn't kept")
     ns.db.settings.tab = "history"
     SlashCmdList.FARMFOREVER("")
-    check(FarmForeverFrame.footer.text:match("^Today: "), "footer totals today: " .. tostring(FarmForeverFrame.footer.text))
+    check(ns.cardList()[1][1] == "Today" and ns.cardList()[2][1] == "Last 7 days" and ns.cardList()[4][2]:match("/h"), "cards total today, the week and the average")
     ns.db.settings.tab = "gather"
     ns.refresh()
     check(FarmForeverFrame:IsShown(), "gathering tab shows")
@@ -1494,7 +1499,7 @@ test("the version shows in the window and settings, not on the overlay", functio
     ns.setOverlay(true)
     local title = FarmForeverFrame.TitleText and FarmForeverFrame.TitleText.text or FarmForeverFrame.titleText.text
     check(title:find("v" .. ns.VERSION, 1, true), "window title: " .. tostring(title))
-    check(FarmForeverOverlay.title.text == "FarmForever", "not on the overlay: " .. tostring(FarmForeverOverlay.title.text))
+    check(not FarmForeverOverlay.title.text:find(ns.VERSION, 1, true), "not on the overlay: " .. tostring(FarmForeverOverlay.title.text))
     SlashCmdList.FARMFOREVER("settings")
     local heading = FarmForeverSettings and FarmForeverSettings.titleText and FarmForeverSettings.titleText.text
     check(heading and heading:find("v" .. ns.VERSION, 1, true), "settings heading: " .. tostring(heading))
@@ -1632,6 +1637,100 @@ test("an import keeps the spaces in names", function()
     local _, ns = fresh()
     local n = ns.extras.importCode(" " .. ns.extras.CODE_HEAD .. ":Friend-Realm:S|4290|1429|4|6|30|31|normal|1150|Defias Bandit" .. string.char(10))
     check(n == 1 and ns.db.mobs[4290] and ns.db.mobs[4290].name == "Defias Bandit", "name: " .. tostring(ns.db.mobs[4290] and ns.db.mobs[4290].name))
+end)
+
+test("the list can be searched, filtered, starred and hidden from", function()
+    local W, ns = fresh()
+    W.items[2318] = { name = "Light Leather", quality = 1, sell = 15 }
+    SlashCmdList.FARMFOREVER("")
+    local list = {
+        { key = "1429:1:1", map = 1429, cx = 1, cy = 1, status = "ok", mobs = { { name = "Defias Bandit" } }, main = {} },
+        { key = "1429:2:2", map = 1429, cx = 2, cy = 2, status = "risky", mobs = { { name = "Kobold Miner" } }, main = { { id = 2318 } } },
+        { key = "1436:3:3", map = 1436, cx = 3, cy = 3, status = "ok", mobs = { { name = "Harvest Golem" } }, main = {} },
+    }
+    local function keys()
+        local out = {}
+        for _, r in ipairs(ns.filterSpots(list)) do out[#out + 1] = r.key end
+        return table.concat(out, " ")
+    end
+    check(keys() == "1429:1:1 1429:2:2 1436:3:3", "nothing set: all of them, as ranked")
+    ns.setSearch("kobold")
+    check(keys() == "1429:2:2", "search by mob: " .. keys())
+    ns.setSearch("Light Leather")
+    check(keys() == "1429:2:2", "search by what drops: " .. keys())
+    ns.setSearch("")
+    ns.db.settings.safeOnly = true
+    check(keys() == "1429:1:1 1436:3:3", "safe only: " .. keys())
+    ns.db.settings.safeOnly = false
+    ns.toggleStar("1436:3:3")
+    check(keys() == "1436:3:3 1429:1:1 1429:2:2", "a starred spot goes first: " .. keys())
+    ns.db.settings.starredOnly = true
+    check(keys() == "1436:3:3", "starred only")
+    ns.db.settings.starredOnly = false
+    ns.toggleStar("1436:3:3")
+    ns.hideSpot("1429:1:1")
+    check(keys() == "1429:2:2 1436:3:3" and ns.hiddenCount() == 1, "a hidden spot is gone: " .. keys())
+    SlashCmdList.FARMFOREVER("unhide")
+    check(keys() == "1429:1:1 1429:2:2 1436:3:3" and ns.hiddenCount() == 0, "and /ff unhide brings it back")
+    check(#ns.cardList() == 3 and ns.cardList()[1][1] == "Best for you now", "cards over the list")
+end)
+
+test("prices say when they're old or few are listed", function()
+    local W, ns = fresh()
+    local P = ns.prices
+    W.items[2318] = { name = "Light Leather", quality = 1, sell = 15 }
+    P.record(2318, 5000, time(), 40)
+    P.forget()
+    check(P.mark(2318) == "", "a fresh price with plenty listed has no mark: " .. P.mark(2318))
+    P.record(2318, 5000, time(), 3)
+    P.forget()
+    check(P.mark(2318):find("3 listed", 1, true), "few listed: " .. P.mark(2318))
+    ns.db.settings.thinWarn = false
+    check(P.mark(2318) == "", "unless that's switched off")
+    P.record(2318, 5000, time() - 6 * 86400, 40)
+    P.forget()
+    check(P.mark(2318):find("6d old", 1, true), "an old price: " .. P.mark(2318))
+    check(P.mark(2318, true) == "", "the overlay's drops only mark few listed")
+    ns.db.settings.priceStaleDays = 10
+    check(P.mark(2318) == "", "how old counts is a setting")
+    check(P.age(time() - 120) == "2m" and P.age(time() - 7200) == "2h", "ages read short")
+end)
+
+test("the overlay has a goal, a compact line and a bags line", function()
+    local W, ns = fresh()
+    local C = ns.calc
+    W.items[2318] = { name = "Light Leather", quality = 1, sell = 15 }
+    ns.char.session = { start = time() - 1800, last = time(), kills = 10, combat = 100, coin = 100000, items = {}, mobs = {} }
+    local function row(kind)
+        for _, r in ipairs((ns.overlayRows())) do if r.kind == kind then return r end end
+    end
+    check(not row("goal"), "no goal until you set one")
+    SlashCmdList.FARMFOREVER("goal 40")
+    local g = row("goal")
+    check(g and near(g.frac, 0.25) and g.text:find("to go", 1, true), "a quarter of the way, with the time left: " .. tostring(g and g.text))
+    check(g.text:find("1h 30m", 1, true), "10g in half an hour: 30g more takes an hour and a half: " .. g.text)
+    ns.db.settings.goalGold = 5
+    check(row("goal").frac == 1 and row("goal").text:find("reached", 1, true), "reached")
+    local left, mid, right = ns.overlayCompact()
+    check(left:find(C.money(100000), 1, true) and mid:find(C.money(200000), 1, true) and right:find("30m", 1, true), "compact: gained, rate, time: " .. left .. mid .. right)
+    check(row("gained").big and row("gained").big[2]:find("/h", 1, true), "the big numbers")
+    C_Container = { GetContainerNumFreeSlots = function(bag) return bag == 0 and 2 or 0 end }
+    check(row("foot") and row("foot").text:find("Bags 2 free", 1, true), "bags line: " .. tostring(row("foot") and row("foot").text))
+    check(ns.checkBags() == true and ns.checkBags() == nil, "nearly full is said once")
+    ns.db.settings.recap = true
+    local text = ns.recapText({ value = 421000, sec = 2460, kills = 64, items = { [2318] = 46 } })
+    check(text:find("41 minutes", 1, true) and text:find("64 kills", 1, true) and text:find("x46", 1, true), "session recap: " .. text)
+    C_Container = nil
+end)
+
+test("settings are in sections", function()
+    local _, ns = fresh()
+    SlashCmdList.FARMFOREVER("settings")
+    for _, name in ipairs({ "Overlay", "Farming", "Prices", "Alerts", "Sharing", "Your data" }) do
+        check(pcall(ns.showSettingsSection, name) and ns.db.settings.settingsTab == name, name)
+    end
+    ns.showSettingsSection("Nowhere")
+    check(ns.db.settings.settingsTab == "Overlay", "an unknown section falls back")
 end)
 
 print(("%d checks passed, %d failed"):format(passed, failures))

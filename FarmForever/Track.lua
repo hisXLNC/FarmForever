@@ -215,6 +215,44 @@ function ns.keepSession(s)
     h[#h + 1] = { start = s.start, sec = math.max(60, s.last - s.start), kills = s.kills, value = math.floor(value + 0.5),
         spot = where, level = ns.stats().level, items = s.items, coin = s.coin }
     while #h > 200 do table.remove(h, 1) end
+    if ns.db.settings.recap then ns.print(ns.recapText(h[#h])) end
+end
+
+-- recapText sums a finished session up in a line: what it made, how fast, and its best loot.
+function ns.recapText(h)
+    local C = ns.calc
+    local list = {}
+    for id, q in pairs(h.items or {}) do list[#list + 1] = { id = id, q = q, v = q * ns.price(id) } end
+    table.sort(list, function(a, b) return a.v > b.v or (a.v == b.v and a.id < b.id) end)
+    local top = {}
+    for i = 1, math.min(3, #list) do top[#top + 1] = ns.itemName(list[i].id) .. " x" .. list[i].q end
+    return ("session over: %s in %d minutes (%s an hour), %d kills.%s"):format(C.money(h.value), math.floor(h.sec / 60 + 0.5),
+        C.money(h.value / h.sec * 3600), h.kills, #top > 0 and (" Best loot: " .. table.concat(top, ", ") .. ".") or "")
+end
+
+-- Bags nearly full: said once while you farm, and again only after you've made room.
+local bagsWarned = false
+function ns.checkBags()
+    local free = ns.bagsFree and ns.bagsFree()
+    if not free then return end
+    if free > 5 then bagsWarned = false end
+    if free <= 3 and not bagsWarned and ns.db.settings.bagWarn ~= false and ns.char.session then
+        bagsWarned = true
+        ns.print(free == 0 and "your bags are full." or ("your bags are nearly full: %d %s left."):format(free, free == 1 and "slot" or "slots"))
+        return true
+    end
+end
+
+-- bagsFree counts the empty slots in your bags (nil on a client that won't say).
+function ns.bagsFree()
+    local get = (C_Container and C_Container.GetContainerNumFreeSlots) or GetContainerNumFreeSlots
+    if not get then return nil end
+    local n = 0
+    for bag = 0, 4 do
+        local free = ns.call(get, bag)
+        if type(free) == "number" then n = n + free end
+    end
+    return n
 end
 
 function ns.resetSession()
@@ -423,6 +461,7 @@ ns.on("PLAYER_ENTERING_WORLD", function() C_Timer.After(2, checkInstance) end)
 ns.on("ZONE_CHANGED_NEW_AREA", checkInstance)
 ns.on("GROUP_ROSTER_UPDATE", function() if ns.run then checkInstance() end end)
 
+ns.on("BAG_UPDATE_DELAYED", function() ns.checkBags() end)
 ns.on("PLAYER_TARGET_CHANGED", function() ns.learnMob("target") end)
 ns.on("UPDATE_MOUSEOVER_UNIT", function() ns.learnMob("mouseover") end)
 ns.on("NAME_PLATE_UNIT_ADDED", function(unit) if unit then ns.learnMob(unit) end end)

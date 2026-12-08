@@ -12,7 +12,7 @@ local function heading(parent, text, y)
     fs:SetText(text)
     local line = parent:CreateTexture(nil, "ARTWORK")
     line:SetColorTexture(1, 0.82, 0, 0.25)
-    line:SetSize(560, 1)
+    line:SetSize(450, 1)
     line:SetPoint("TOPLEFT", 16, y - 22)
     return y - 32
 end
@@ -20,7 +20,7 @@ end
 local function note(parent, text, x, y, width)
     local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     fs:SetPoint("TOPLEFT", x, y)
-    fs:SetWidth(width or 520)
+    fs:SetWidth(width or 420)
     fs:SetJustifyH("LEFT")
     fs:SetTextColor(0.75, 0.75, 0.75)
     fs:SetText(text)
@@ -48,8 +48,8 @@ local function slider(parent, y, label, help, key, min, max, step, show, onChang
     text:SetPoint("TOPLEFT", 24, y)
     local s = CreateFrame("Slider", nil, parent, "BackdropTemplate")
     s:SetOrientation("HORIZONTAL")
-    s:SetSize(220, 16)
-    s:SetPoint("TOPLEFT", 300, y + 1)
+    s:SetSize(140, 16)
+    s:SetPoint("TOPLEFT", 270, y + 1)
     s:SetMinMaxValues(min, max)
     s:SetValueStep(step)
     s:SetObeyStepOnDrag(true)
@@ -116,59 +116,140 @@ local function build()
     title:SetPoint("TOPLEFT", 16, -12)
     title:SetText("FarmForever |cffaaaaaav" .. ns.VERSION .. "|r")
     panel.titleText = title
-    note(body, "Finds where you make the most gold an hour, for your level, gear and spec. Version " .. ns.VERSION .. ".", 16, -42)
+    note(body, "Finds where you make the most gold an hour, for your level, gear and spec. Version " .. ns.VERSION .. ".", 16, -42, 560)
 
-    local y = heading(body, "On screen", -72)
-    y = checkbox(body, y, "Show the overlay", "A small panel with this session's gold per hour, your kill speed, and a better spot when there is one.",
+    -- Sections down the left; one shows at a time.
+    local sections, nav = {}, {}
+    local function show(name)
+        if not sections[name] then name = "Overlay" end
+        ns.db.settings.settingsTab = name
+        for n, f in pairs(sections) do f:SetShown(n == name) end
+        for _, b in ipairs(nav) do
+            if b.name == name then b:LockHighlight() else b:UnlockHighlight() end
+        end
+        if body ~= panel then body:SetHeight(math.max(300, sections[name].tall + 90)) end
+    end
+    ns.showSettingsSection = show
+    local function section(name)
+        local f = CreateFrame("Frame", nil, body)
+        f:SetPoint("TOPLEFT", 124, -66)
+        f:SetSize(480, 620)
+        f:Hide()
+        sections[name] = f
+        local b = CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
+        b:SetSize(108, 24)
+        b:SetPoint("TOPLEFT", 12, -70 - #nav * 28)
+        b:SetText(name)
+        b.name = name
+        b:SetScript("OnClick", function() show(name) end)
+        nav[#nav + 1] = b
+        return f
+    end
+    local function pct(v) return math.floor(v * 100 + 0.5) .. "%" end
+    local function redraw() if ns.overlayRefresh then ns.overlayRefresh() end if ns.overlayUpdate then ns.overlayUpdate() end end
+
+    -- Overlay
+    local f = section("Overlay")
+    local y = heading(f, "Show", -2)
+    y = checkbox(f, y, "Show the overlay", "A small panel with what you've gained, your gold per hour, your kill speed, and a better spot when there is one.",
         "overlay", function(on) ns.setOverlay(on) end)
-    y = checkbox(body, y, "Lock the overlay in place", "Stops it moving when you drag it.", "overlayLocked",
+    y = checkbox(f, y, "Compact: one line until the mouse is over it", "Just what you've gained, the rate and the time. Move the mouse over it for the rest.",
+        "overlayCompact", function(on) ns.db.settings.overlayCompact = on redraw() end)
+    y = checkbox(f, y, "Show what drops here", "The mats you've looted where you're farming and what the spot is known to drop, with what each sells for.",
+        "overlayDrops", function(on) ns.db.settings.overlayDrops = on redraw() end)
+    y = slider(f, y, "Gold goal for the day", "A bar on the overlay shows how far along you are, and how long it'll take at your rate.",
+        "goalGold", 0, 2000, 25, function(v) return v > 0 and (v .. "g") or "off" end, redraw)
+    y = heading(f, "Behaviour", y - 4)
+    y = checkbox(f, y, "Lock in place", "Stops it moving when you drag it.", "overlayLocked",
         function(on) ns.db.settings.overlayLocked = on ns.overlayLook() end)
-    y = checkbox(body, y, "Click through the overlay", "The mouse goes to the game behind it, so it never gets in the way. Hold Alt to click, drag or right-click it.",
+    y = checkbox(f, y, "Click through", "The mouse goes to the game behind it, so it never gets in the way. Hold Alt to click, drag or right-click it.",
         "overlayClickThrough", function(on) ns.setOverlayClickThrough(on) end)
-    y = checkbox(body, y, "Show what drops here on the overlay", "The mats you've looted where you're farming and what the spot is known to drop, with what each sells for.",
-        "overlayDrops", function(on) ns.db.settings.overlayDrops = on if ns.overlayRefresh then ns.overlayRefresh() end end)
-    y = slider(body, y, "Overlay size", "How big the overlay is.", "overlayScale", 0.6, 1.6, 0.05,
-        function(v) return math.floor(v * 100 + 0.5) .. "%" end, function() ns.overlayLook() end)
-    y = slider(body, y, "Overlay opacity", "How see-through the whole overlay is, text and all.", "overlayOpacity", 0.2, 1, 0.05,
-        function(v) return math.floor(v * 100 + 0.5) .. "%" end, function() ns.overlayLook() end)
-    y = slider(body, y, "Overlay background", "How dark the panel behind the overlay's text is.", "overlayAlpha", 0, 1, 0.05,
-        function(v) return math.floor(v * 100 + 0.5) .. "%" end, function() ns.overlayLook() end)
-    button(body, 40, y + 6, "Put the overlay back", 170, function() ns.resetOverlayPosition() end)
-    y = y - 30
-    y = checkbox(body, y, "Suggest better spots in chat", "When you level up or change gear, say so if somewhere you can farm now pays clearly better.",
-        "suggest")
-    y = checkbox(body, y, "Tell me about new spots players find", "When other players turn up a spot you can farm that beats your best, say so in chat (at most once an hour).",
-        "announce")
-    y = checkbox(body, y, "Show the minimap button", "Click it to open FarmForever, right-click for these settings, drag it around the minimap.",
-        "minimapButton", function(on) ns.setMinimapButton(on) end)
+    y = heading(f, "Look", y - 4)
+    y = slider(f, y, "Size", "How big the overlay is.", "overlayScale", 0.6, 1.6, 0.05, pct, function() ns.overlayLook() end)
+    y = slider(f, y, "Opacity", "How see-through the whole overlay is, text and all.", "overlayOpacity", 0.2, 1, 0.05, pct, function() ns.overlayLook() end)
+    y = slider(f, y, "Background", "How dark the panel behind the overlay's text is.", "overlayAlpha", 0, 1, 0.05, pct, function() ns.overlayLook() end)
+    button(f, 24, y + 4, "Put the overlay back", 170, function() ns.resetOverlayPosition() end)
+    f.tall = -y + 30
 
-    y = heading(body, "Prices", y - 6)
-    y = checkbox(body, y, "Read the auction house when I open it", "Takes about a minute in the background. If another addon already read it, FarmForever uses that.",
-        "autoScan")
-    y = checkbox(body, y, "Count vendor prices only", "For when you sell everything to vendors rather than on the auction house.",
-        "vendorOnly", function(on) ns.db.settings.vendorOnly = on ns.prices.forget() end)
-    y = checkbox(body, y, "Include elite mobs", "Off: spots with elite mobs are never suggested. On: elites are judged like any mob, by whether your level, damage and health can handle them, and stay 'risky' until you're 3 levels above them.",
+    -- Farming
+    f = section("Farming")
+    y = heading(f, "What counts as a farm", -2)
+    y = checkbox(f, y, "Include elite mobs", "Off: spots with elite mobs are never suggested. On: elites are judged like any mob, by whether your level, damage and health can handle them, and stay 'risky' until you're 3 levels above them.",
         "elites", function(on) ns.setElites(on) end)
-    y = slider(body, y, "Time per kill for looting and walking", "Added to every kill when working out what you should make. Raise it for spread-out mobs.",
+    y = y - 14
+    y = checkbox(f, y, "Show places I can't farm", "Lists the spots that are too dangerous or too slow for you too, marked in red.",
+        "showUnsafe", function(on) ns.db.settings.showUnsafe = on ns.refresh() end)
+    y = slider(f, y, "Time per kill for looting and walking", "Added to every kill when working out what you should make. Raise it for spread-out mobs.",
         "overhead", 0, 60, 1, function(v) return v .. " s" end)
+    y = heading(f, "Hidden spots", y - 4)
+    local hiddenNote = note(f, "", 24, y)
+    refreshers[#refreshers + 1] = function()
+        local n = ns.hiddenCount and ns.hiddenCount() or 0
+        hiddenNote:SetText(n == 0 and "None hidden. Right-click a spot in the list to hide it." or (n .. (n == 1 and " spot is" or " spots are") .. " hidden from the list and the overlay."))
+    end
+    y = y - 22
+    button(f, 24, y, "Show them again", 150, function()
+        ns.unhideAll()
+        for _, r in ipairs(refreshers) do r() end
+    end)
+    f.tall = -y + 30
 
-    y = heading(body, "Sharing", y - 6)
-    y = checkbox(body, y, "Share farming data with other players", "Swaps what mobs drop, how fast players like you kill them, dungeon runs and auction prices with other FarmForever players. Never names, bags or gold.",
+    -- Prices
+    f = section("Prices")
+    y = heading(f, "Where prices come from", -2)
+    y = checkbox(f, y, "Read the auction house when I open it", "Takes about a minute in the background. If another addon already read it, FarmForever uses that.",
+        "autoScan")
+    y = checkbox(f, y, "Count vendor prices only", "For when you sell everything to vendors rather than on the auction house.",
+        "vendorOnly", function(on) ns.db.settings.vendorOnly = on ns.prices.forget() ns.refresh() end)
+    local source = note(f, "", 24, y)
+    refreshers[#refreshers + 1] = function() source:SetText("Now: " .. ns.priceSource() .. ".") end
+    y = y - 40
+    y = heading(f, "How far to trust them", y - 4)
+    y = slider(f, y, "Mark prices older than", "A grey note such as '6d old' goes next to a price that hasn't been seen for this long.",
+        "priceStaleDays", 1, 14, 1, function(v) return v == 1 and "1 day" or (v .. " days") end, function() ns.refresh() redraw() end)
+    y = checkbox(f, y, "Warn when few are listed", "An orange note such as '3 listed' goes next to an item with 5 or fewer for sale: it may sell slowly, or for less.",
+        "thinWarn", function(on) ns.db.settings.thinWarn = on ns.refresh() redraw() end)
+    f.tall = -y + 10
+
+    -- Alerts
+    f = section("Alerts")
+    y = heading(f, "In chat", -2)
+    y = checkbox(f, y, "Suggest better spots", "When you level up or change gear, say so if somewhere you can farm now pays clearly better.",
+        "suggest")
+    y = checkbox(f, y, "Tell me about new spots players find", "When other players turn up a spot you can farm that beats your best (at most once an hour).",
+        "announce")
+    y = checkbox(f, y, "Warn when my bags are nearly full", "Says so once when 3 slots or fewer are left while you're farming.",
+        "bagWarn")
+    y = checkbox(f, y, "Sum up each session when it ends", "What you made, how fast, and your best loot, 5 minutes after your last kill.",
+        "recap")
+    y = heading(f, "On the minimap", y - 4)
+    y = checkbox(f, y, "Show the minimap button", "Click it to open FarmForever, right-click for these settings, drag it around the minimap.",
+        "minimapButton", function(on) ns.setMinimapButton(on) end)
+    f.tall = -y + 10
+
+    -- Sharing
+    f = section("Sharing")
+    y = heading(f, "With other players", -2)
+    y = checkbox(f, y, "Share farming data with other players", "Swaps what mobs drop, how fast players like you kill them, dungeon runs and auction prices with other FarmForever players. Never names, bags or gold.",
         "share", function(on) ns.share.setSharing(on) end)
-    local stats = note(body, "", 40, y + 4)
+    y = y - 14
+    local stats = note(f, "", 24, y + 4)
     refreshers[#refreshers + 1] = function()
         local all, recent = ns.share.players()
         stats:SetText(("Data from %d players so far, %d of them in the last day."):format(all, recent))
     end
     y = y - 24
-    button(body, 24, y, "Copy my data as a code", 190, function() ns.showCode("export") end)
-    button(body, 224, y, "Add someone's code", 170, function() ns.showCode("import") end)
-    note(body, "For when the hidden channel doesn't work, or to swap data with friends on Discord.", 24, y - 28)
-    y = y - 56
+    y = heading(f, "As a code", y - 4)
+    button(f, 24, y, "Copy my data as a code", 190, function() ns.showCode("export") end)
+    button(f, 224, y, "Add someone's code", 170, function() ns.showCode("import") end)
+    note(f, "For when the hidden channel doesn't work, or to swap data with friends on Discord.", 24, y - 30)
+    f.tall = -y + 60
 
-    y = heading(body, "Your data", y - 6)
+    -- Your data
+    f = section("Your data")
+    y = heading(f, "Kept on this computer", -2)
     local KEEP = { 1, 3, 7, 14, 30, 90, 365, 0 }
-    y = slider(body, y, "Keep the places log for", "How long the Places tab keeps the time you spent in each place, and what you killed and looted there.",
+    y = slider(f, y, "Keep the places log for", "How long the Places tab keeps the time you spent in each place, and what you killed and looted there.",
         "placesKeepStep", 1, #KEEP, 1, function(v)
             local days = KEEP[v] or 30
             return days == 0 and "forever" or days == 1 and "today" or days == 365 and "a year" or (days .. " days")
@@ -176,24 +257,34 @@ local function build()
             ns.db.settings.placesKeep = KEEP[v] or 30
             ns.prunePlaces()
         end)
-    y = y - 6
-    button(body, 24, y, "Start a new session", 170, function() ns.resetSession() end)
-    button(body, 204, y, "Forget other players' data", 190, function()
+    local saved = note(f, "", 24, y)
+    refreshers[#refreshers + 1] = function()
+        local kills, sessions, places = 0, #(ns.char.history or {}), 0
+        for _ in pairs(ns.char.kills or {}) do kills = kills + 1 end
+        for _, day in pairs(ns.char.places or {}) do for _ in pairs(day) do places = places + 1 end end
+        saved:SetText(("Saved for this character: %d farming records, %d sessions, %d places logged."):format(kills, sessions, places))
+    end
+    y = y - 26
+    button(f, 24, y, "Start a new session", 170, function() ns.resetSession() end)
+    y = y - 40
+    y = heading(f, "Forget", y)
+    button(f, 24, y, "Other players' data", 170, function()
         confirm("FARMFOREVER_FORGET_CROWD", "Forget everything other players shared with you?", function()
             ns.db.crowd = {}
             ns.print("other players' data forgotten.")
         end)
     end)
-    button(body, 404, y, "Forget my farming", 160, function()
+    button(f, 204, y, "My farming", 130, function()
         confirm("FARMFOREVER_FORGET_MINE", "Forget all of this character's kills and dungeon runs?", function()
             ns.char.kills, ns.char.runs, ns.char.session = {}, {}, nil
             ns.print("this character's farming data forgotten.")
         end)
     end)
-    -- The page scrolls as far as its last row.
-    if body ~= panel then body:SetHeight(-y + 60) end
+    note(f, "Each asks you to confirm first.", 24, y - 30)
+    f.tall = -y + 60
 
     panel:SetScript("OnShow", function()
+        show(ns.db.settings.settingsTab or "Overlay")
         for _, r in ipairs(refreshers) do r() end
     end)
 
@@ -215,7 +306,7 @@ function ns.openSettings()
         local ok, f = pcall(CreateFrame, "Frame", "FarmForeverSettingsWindow", UIParent, "BasicFrameTemplateWithInset")
         if not ok then f = CreateFrame("Frame", "FarmForeverSettingsWindow", UIParent) end
         standalone = f
-        f:SetSize(640, 560)
+        f:SetSize(640, 640)
         f:SetPoint("CENTER")
         f:SetFrameStrata("DIALOG")
         f:SetMovable(true)
