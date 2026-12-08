@@ -128,14 +128,31 @@ function R.dataMob(npc)
     return m
 end
 
-local function skins(me)
-    for name in pairs(me.profs or {}) do
-        if name:find("Skinning") then return true end
-    end
+-- skinSkill is the Skinning it takes to skin a mob of a level: 1 up to level 10, ten a level
+-- to 20, then five times its level.
+function R.skinSkill(level)
+    level = level or 1
+    if level <= 10 then return 1 end
+    if level <= 20 then return (level - 10) * 10 end
+    return level * 5
 end
 
+R.SKIN_SECONDS = 3 -- skinning a corpse and taking what it gives, on top of looting it
+
+-- skins says whether you can skin a mob: you know Skinning, with the skill its level takes.
+local function skins(me, m)
+    for name, skill in pairs(me.profs or {}) do
+        if name:find("Skinning") then
+            return type(skill) ~= "number" or not m or skill >= R.skinSkill(m.max)
+        end
+    end
+    return false
+end
+R.skins = skins
+
 -- dataValue is what a kill should be worth from the database: its coin, its loot table (each
--- item's chance) and the odd world drop, plus its skins when you know Skinning; at your prices.
+-- item's chance) and the odd world drop, plus its skins when you have the Skinning for it; at
+-- your prices.
 -- Also returns each item's chance a kill. A mob with no coin figure (one WoW: Forever added)
 -- gets the usual coin for its level. Drops Forever added (m.extra) that nobody has counted yet
 -- have no known chance, so they count for nothing until players loot them.
@@ -148,7 +165,7 @@ function R.dataValue(m, price, me)
         end
     end
     add(m.loot, 1)
-    if m.skin and skins(me) then add(m.skin, 1) end
+    if m.skin and skins(me, m) then add(m.skin, 1) end
     local v = m.minCoin and ((m.minCoin + (m.maxCoin or m.minCoin)) / 2) or C.coinGuess(m.max)
     v = v + (m.world or 0)
     for id, per in pairs(items) do v = v + per * price(id) end
@@ -342,7 +359,9 @@ function R.spots(db, char, me, price, opts)
                     prior, priorItems = R.guideValue(g, mlvl, price), g.drops
                 end
                 local valuePerKill = (d.value + prior * priorKills) / (d.kills + priorKills)
-                local th = C.theory(me, info, math.max(mlvl, 1), valuePerKill, overhead)
+                -- Skinning the corpse takes a moment more than looting it.
+                local skinning = dm and dm.skin and skins(me, dm) and R.SKIN_SECONDS or 0
+                local th = C.theory(me, info, math.max(mlvl, 1), valuePerKill, overhead + skinning)
                 local deathsPerKill = m.simKills >= 20 and m.deaths / m.simKills or nil
                 local status, why = C.safety(me, info, mlvl, th, deathsPerKill, m.deaths, elites)
                 -- What you've really done outweighs the guesswork: mobs you keep killing at

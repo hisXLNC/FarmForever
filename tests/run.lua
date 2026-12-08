@@ -2196,6 +2196,21 @@ test("the window opens at the first click", function()
     check(not FarmForeverFrame:IsShown(), "closed after two")
 end)
 
+test("skins count when your Skinning is enough for the mob, and take a moment", function()
+    local _, ns = fresh()
+    local R = ns.rank
+    check(R.skinSkill(8) == 1 and R.skinSkill(15) == 50 and R.skinSkill(30) == 150 and R.skinSkill(60) == 300, "the skill a mob's level takes")
+    local low = { name = "Young Cat", max = 30, loot = {}, skin = { 4234, 100 }, minCoin = 0, maxCoin = 0, world = 0 }
+    local high = { name = "Old Cat", max = 45, loot = {}, skin = { 4234, 100 }, minCoin = 0, maxCoin = 0, world = 0 }
+    local price = function() return 100 end
+    local me = { profs = { Skinning = 150 } }
+    check(R.dataValue(low, price, me) == 100, "at 150 a level 30 mob's skin counts")
+    check(R.dataValue(high, price, me) == 0, "a level 45 mob's doesn't: it takes 225")
+    check(R.dataValue(high, price, { profs = { Skinning = 225 } }) == 100, "until you have the skill")
+    check(R.dataValue(low, price, { profs = { Mining = 300 } }) == 0, "and never without Skinning")
+    check(R.skins(me, low) and not R.skins(me, high) and R.SKIN_SECONDS > 0, "so only what you can skin adds its time")
+end)
+
 test("settings can be searched", function()
     local _, ns = fresh()
     SlashCmdList.FARMFOREVER("settings")
@@ -2216,6 +2231,17 @@ test("settings can be searched", function()
     check(#ns.searchSettings("zzzz") == 0, "nothing for nonsense")
     ns.db.settings.settingsTab = "Prices"
     check(#ns.searchSettings("") == 0 and ns.db.settings.settingsTab == "Prices", "an empty search goes back to where you were")
+    -- Picking a result opens its section and goes down to the setting.
+    local size
+    for _, e in ipairs(ns.searchSettings("overlay size")) do
+        if e.section == "Overlay" and e.label == "Size" then size = e end
+    end
+    ns.showSetting(size)
+    check(ns.db.settings.settingsTab == "Overlay" and size.y < -200 and ns.settingsScrolledTo == 66 - size.y - 60,
+        "a result opens its section, scrolled to the setting: " .. tostring(ns.settingsScrolledTo))
+    local first = ns.searchSettings("theme")[1]
+    ns.showSetting(first)
+    check(ns.db.settings.settingsTab == "Look" and ns.settingsScrolledTo == 8, "one at the top stays at the top: " .. tostring(ns.settingsScrolledTo))
 end)
 
 print(("%d checks passed, %d failed"):format(passed, failures))

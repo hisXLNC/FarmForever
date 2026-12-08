@@ -45,6 +45,8 @@ Your own messages never count as another player's, however the game writes your 
 2. Unpack it into `World of Warcraft\_forever_\Interface\AddOns`, so that you end up with `AddOns\FarmForever\FarmForever.toc`.
 3. Start the game and type `/ff`.
 
+To try a copy of the source instead, `python tools/install.py "<...>\Interface\AddOns"` copies it in and stamps it with the last release's number and `-dev`.
+
 If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo()))` in chat. Put the number it shows on the first line of `FarmForever.toc`.
 
 ## Using it
@@ -77,7 +79,7 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
   Settings > Overlay > Rows picks which rows it shows: the coin and items split, today's total, the kill pace, how the spot is doing, a better spot, the drops, bag space and price age.
   Right-click the overlay for options. Set it to click through (in settings, its right-click menu, or `/ff clickthrough`) and the mouse goes to the game behind it; hold Alt to click, drag or right-click it.
 - **The minimap button** opens the window; right-click it for settings, drag it to move it.
-- **Settings:** Esc > Options > AddOns > FarmForever, or `/ff settings`, with a search box that finds a setting by its name or by what it does, and seven sections: **Look** (the modern flat theme, or classic with the game's own windows and buttons; `/ff theme modern` or `/ff theme classic`; and the font and text size, for the window and the overlay), **Overlay** (what it shows, compact, the gold goal, lock, click through, size, opacity, background), **Farming** (elite mobs, places you can't farm, time per kill, hidden spots), **Prices** (auction house reading, vendor-only prices, how old a price can be, the few-listed warning), **Alerts** (better spots, new spots, bags nearly full, a recap when a session ends, the minimap button), **Sharing** and **Your data**.
+- **Settings:** Esc > Options > AddOns > FarmForever, or `/ff settings`, with a search box that finds a setting by its name or by what it does and takes you to it, and seven sections: **Look** (the modern flat theme, or classic with the game's own windows and buttons; `/ff theme modern` or `/ff theme classic`; and the font and text size, for the window and the overlay), **Overlay** (what it shows, compact, the gold goal, lock, click through, size, opacity, background), **Farming** (elite mobs, places you can't farm, time per kill, hidden spots), **Prices** (auction house reading, vendor-only prices, how old a price can be, the few-listed warning), **Alerts** (better spots, new spots, bags nearly full, a recap when a session ends, the minimap button), **Sharing** and **Your data**.
 - **More commands:**
   - `/ff overlay` shows or hides the overlay.
   - `/ff compact` shrinks the overlay to one line, or back. `/ff goal 500` sets a gold goal for the day (0 for none).
@@ -92,6 +94,8 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
   - `/ff help` lists the commands.
 
 ## How it works
+
+**Skinning.** A mob's skins count towards what a kill is worth when you know Skinning and have the skill its level takes (five times its level past 20, ten a level from 10 to 20), and skinning adds a few seconds to each kill.
 
 **Kill speed and danger.** FarmForever reads your character sheet whenever you're out of combat, and works out the damage you should deal from:
 - your weapon damage and speed
@@ -165,7 +169,7 @@ You can switch sharing off in Settings (or `/ff share off`).
 
 **The shared store.** The hidden channel only reaches players who are online with you, so a new player would start with nothing but the game database. The store fixes that: it's everyone's farming data put together, kept in this repository (`store/`) and shipped with the addon (`FarmForever/Store.lua`).
 
-To add yours, type `/ff contribute` (or Settings > Sharing > **Send my data to the store**), copy the code, and paste it into the [Contribute farming data](https://github.com/hisXLNC/FarmForever/issues/new?template=contribute.yml) form, which needs a free GitHub account. The code has what you killed and gathered and where, how long it took, what dropped, and your level, item level and class. It has no character name (just a random id your copy of the addon made up), no gold, no bags and no auction prices. Within a few minutes it's checked by the same rules as messages from other players, added, and the form closes itself; it comes with the addon from the next release. Sending again replaces what you sent before, and what you sent in isn't counted back to you as another player. Store data counts for half a year.
+To add yours, type `/ff contribute` (or Settings > Sharing > **Send my data to the store**), copy the code, and paste it into the [Contribute farming data](https://github.com/hisXLNC/FarmForever/issues/new?template=contribute.yml) form, which needs a free GitHub account. The code has what you killed and gathered and where, how long it took, what dropped, and your level, item level and class. It has no character name (just a random id your copy of the addon made up), no gold, no bags and no auction prices. Within a few minutes it's checked by the same rules as messages from other players, added, and the form closes itself; it comes with the addon from the next release, which is published by itself within a day of new data coming in. A code from a GitHub account less than two weeks old waits for a maintainer to look at it first. Sending again replaces what you sent before, and what you sent in isn't counted back to you as another player. Store data counts for half a year.
 
 ## Tests
 

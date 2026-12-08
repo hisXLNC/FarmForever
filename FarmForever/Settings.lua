@@ -8,9 +8,9 @@ local refreshers = {}
 
 -- What the search looks through: every setting's name and help line, and the section it's in.
 local index, building = {}, nil
-local function listed(label, help)
+local function listed(label, help, y)
     if building and type(label) == "string" and #label >= 3 then
-        index[#index + 1] = { section = building, label = label, help = help or "" }
+        index[#index + 1] = { section = building, label = label, help = help or "", y = y or 0 }
     end
 end
 
@@ -22,7 +22,7 @@ local function heading(parent, text, y)
     line:SetColorTexture(1, 0.82, 0, 0.25)
     line:SetSize(450, 1)
     line:SetPoint("TOPLEFT", 16, y - 22)
-    listed(text)
+    listed(text, nil, y)
     return y - 32
 end
 
@@ -44,7 +44,7 @@ local function checkbox(parent, y, label, help, key, onChange)
     text:SetPoint("LEFT", cb, "RIGHT", 4, 1)
     text:SetText(label)
     note(parent, help, 52, y - 22)
-    listed(label, help)
+    listed(label, help, y)
     cb:SetScript("OnClick", function(self)
         local on = self:GetChecked() and true or false
         if onChange then onChange(on) else ns.db.settings[key] = on end
@@ -95,7 +95,7 @@ local function slider(parent, y, label, help, key, min, max, step, show, onChang
         paint(v)
     end)
     note(parent, help, 40, y - 20)
-    listed(label, help)
+    listed(label, help, y)
     refreshers[#refreshers + 1] = function()
         s:SetValue(ns.db.settings[key])
         paint(ns.db.settings[key])
@@ -109,7 +109,7 @@ local function button(parent, x, y, label, width, onClick)
     b:SetPoint("TOPLEFT", x, y)
     b:SetText(label)
     b:SetScript("OnClick", onClick)
-    listed(label)
+    listed(label, nil, y)
     return b
 end
 
@@ -183,7 +183,7 @@ local function build()
         local text = cb:CreateFontString(nil, "OVERLAY", ns.skin.font("small"))
         text:SetPoint("LEFT", cb, "RIGHT", 2, 0)
         text:SetText(label)
-        listed(label, "Overlay rows")
+        listed(label, "Overlay rows", y)
         cb:SetScript("OnClick", function(self)
             ns.db.settings[key] = self:GetChecked() and true or false
             if onChange then onChange() end
@@ -210,7 +210,7 @@ local function build()
     local faceLabel = f:CreateFontString(nil, "OVERLAY", ns.skin.font("normal"))
     faceLabel:SetPoint("TOPLEFT", 24, y)
     faceLabel:SetText("Font")
-    listed("Font", "The typeface FarmForever's text is in.")
+    listed("Font", "The typeface FarmForever's text is in.", y)
     local faceName = f:CreateFontString(nil, "OVERLAY", ns.skin.font("gold"))
     faceName:SetPoint("TOPLEFT", 268, y)
     faceName:SetWidth(144)
@@ -237,7 +237,7 @@ local function build()
         faceName:SetText(faces[i].name)
     end
     y = y - 62
-    y = slider(f, y, "Text size", "How big FarmForever's text is. The window and the overlay grow with it, so everything still fits.",
+    y = slider(f, y, "Text size", "How big FarmForever's text is. The window and the overlay grow with it, so everything still fits; these settings do the next time they open.",
         "textSize", 0.8, 1.4, 0.05, pct, function(v) ns.setTextSize(v) end)
     f.tall = -y + 20
 
@@ -426,10 +426,43 @@ local function build()
                 box:SetText("")
                 box:ClearFocus()
             end
-            show(self.section)
+            ns.showSetting(self.entry)
         end)
         r:Hide()
         results.rows[i] = r
+    end
+
+    -- showSetting opens a setting's section, scrolls down to the setting and marks it for a
+    -- moment, so it's found at a glance.
+    local marked = 0
+    function ns.showSetting(e)
+        if type(e) ~= "table" or not sections[e.section] then return end
+        show(e.section)
+        local f = sections[e.section]
+        local mark = rawget(f, "mark")
+        if not mark then
+            mark = f:CreateTexture(nil, "BACKGROUND")
+            mark:SetColorTexture(1, 0.82, 0, 0.16)
+            f.mark = mark
+        end
+        mark:ClearAllPoints()
+        mark:SetPoint("TOPLEFT", 8, e.y + 8)
+        mark:SetSize(464, 48)
+        mark:Show()
+        marked = marked + 1
+        local mine = marked
+        C_Timer.After(3, function()
+            if marked == mine then mark:Hide() end
+        end)
+        -- Down to it, once the page has its new height.
+        local to = math.max(0, 66 - e.y - 60)
+        ns.settingsScrolledTo = to
+        if ok then
+            C_Timer.After(0, function()
+                local most = scroll.GetVerticalScrollRange and tonumber(scroll:GetVerticalScrollRange()) or to
+                pcall(scroll.SetVerticalScroll, scroll, math.min(to, math.max(0, most)))
+            end)
+        end
     end
 
     -- findSettings lists what matches: every word typed has to be in the name, the help or
@@ -468,7 +501,7 @@ local function build()
         for i, r in ipairs(results.rows) do
             local e = list[i]
             if e then
-                r.section = e.section
+                r.section, r.entry = e.section, e
                 r.name:SetText("|cffffd100" .. e.section .. "|r  " .. e.label)
                 r.help:SetText(e.help)
                 r:Show()
@@ -537,6 +570,7 @@ function ns.openSettings()
         panel:SetPoint("TOPLEFT", 6, -26)
         panel:SetPoint("BOTTOMRIGHT", -6, 6)
     end
+    standalone:SetScale(ns.skin.textScale()) -- the text size, as it was when this opened
     standalone:Show()
     panel:Show()
 end

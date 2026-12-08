@@ -10,6 +10,9 @@ name: Store
 #
 # The issue's text is only ever handled as data: it reaches the tool as a file, never as part
 # of a command.
+#
+# A code from a GitHub account made in the last two weeks isn't taken in by itself: it waits,
+# open, for a maintainer, so throwaway accounts can't fill the store with made-up numbers.
 on:
   issues:
     types: [opened]
@@ -32,14 +35,29 @@ jobs:
       NUMBER: ${{ github.event.issue.number }}
       WHO: ${{ github.event.issue.user.id }}
       BODY: ${{ github.event.issue.body }}
+      MIN_DAYS: 14
     steps:
+      - name: How old the sender's account is
+        id: who
+        run: |
+          created=$(gh api "user/$WHO" --jq .created_at)
+          age=$(( ($(date -u +%s) - $(date -u -d "$created" +%s)) / 86400 ))
+          echo "The account is $age days old."
+          if [ "$age" -ge "$MIN_DAYS" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
+        if: steps.who.outputs.ok == 'true'
         with:
           ref: main
       - name: Install Lua 5.1 (the version the game uses)
+        if: steps.who.outputs.ok == 'true'
         run: sudo apt-get update && sudo apt-get install -y lua5.1
       - name: Check the code and keep what holds up
         id: add
+        if: steps.who.outputs.ok == 'true'
         run: |
           printf '%s' "$BODY" > "$RUNNER_TEMP/issue.txt"
           if lua5.1 tools/store.lua add "$WHO" "$RUNNER_TEMP/issue.txt" "$RUNNER_TEMP/result.txt"; then
@@ -70,7 +88,13 @@ jobs:
         env:
           KEPT: ${{ steps.keep.outputs.kept }}
           OK: ${{ steps.add.outputs.ok }}
+          KNOWN: ${{ steps.who.outputs.ok }}
         run: |
+          # A new account's code waits for a maintainer.
+          if [ "$KNOWN" = "false" ]; then
+            gh issue comment "$NUMBER" --repo "$GITHUB_REPOSITORY" --body "Thanks! This GitHub account is less than $MIN_DAYS days old, so a maintainer will look at this before it's added to the store."
+            exit 0
+          fi
           # Taken in, or turned down with the reason; anything else went wrong on our side.
           if [ "$KEPT" != "true" ] && [ "$OK" != "false" ]; then
             echo "Something went wrong taking this in, so it hasn't been added yet. A maintainer will have a look." > "$RUNNER_TEMP/result.txt"

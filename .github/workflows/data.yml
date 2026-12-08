@@ -7,6 +7,9 @@ name: Refresh data
 # Both are tested before anything is kept. When the data really changed (not just the date or
 # the sources' commit ids), it's committed to main and published as the next patch version,
 # a pre-release, like a release by hand.
+# The same goes for the shared store: when players have sent farming data in since the last
+# version (FarmForever/Store.lua on main differs from the last tag), the day's run publishes
+# it, so what they send reaches everyone within a day.
 on:
   schedule:
     - cron: "15 5 * * *"   # daily: drop chances
@@ -94,6 +97,14 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
             git diff --stat -- FarmForever/Data.lua FarmForever/Drops.lua
           fi
+          # The shared store: anything players sent in since the last version.
+          last=$(git tag -l 'v*' --sort=-v:refname | head -1)
+          if [ -n "$last" ] && ! git diff --quiet "$last" HEAD -- FarmForever/Store.lua; then
+            echo "store=true" >> "$GITHUB_OUTPUT"
+            echo "The shared store has changed since $last."
+          else
+            echo "store=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Keep the files of a dry run
         if: env.PUBLISH != 'true'
@@ -106,7 +117,9 @@ jobs:
 
       - name: Commit, tag and push
         id: keep
-        if: env.PUBLISH == 'true' && steps.diff.outputs.changed == 'true'
+        if: env.PUBLISH == 'true' && (steps.diff.outputs.changed == 'true' || steps.diff.outputs.store == 'true')
+        env:
+          CHANGED: ${{ steps.diff.outputs.changed }}
         run: |
           last=$(git tag -l 'v*' --sort=-v:refname | head -1)
           IFS=. read -r major minor patch <<< "${last#v}"
@@ -115,8 +128,13 @@ jobs:
           [ "$DATABASE" = "true" ] && what="drop chances and game database"
           git config user.name "github-actions[bot]"
           git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
-          git add FarmForever/Data.lua FarmForever/Drops.lua
-          git commit -m "Refresh the $what ($(date -u +%Y-%m-%d))"
+          # With only the store changed there's nothing new to commit: main already has it.
+          if [ "$CHANGED" = "true" ]; then
+            git add FarmForever/Data.lua FarmForever/Drops.lua
+            git commit -m "Refresh the $what ($(date -u +%Y-%m-%d))"
+          else
+            git checkout -- FarmForever/Data.lua FarmForever/Drops.lua
+          fi
           git tag "$tag"
           git push origin HEAD:main "$tag"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
