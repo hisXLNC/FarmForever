@@ -278,6 +278,21 @@ function P.addons()
     return names
 end
 
+-- usual gives an item's usual price when the one given can't be believed: only a few are for
+-- sale, and they ask many times what it went for on the days before (one Coal at 538g, when
+-- it's 5s all week). Nothing when the price is believable or there are too few days to say.
+P.WILD, P.WILD_DAYS = 5, 2
+P.USUAL = "its usual price, as the few for sale ask far more"
+function P.usual(id, p, n)
+    if not p or not n or n > P.THIN then return end
+    local list = P.book().hist and P.book().hist[id]
+    if not list or #list <= P.WILD_DAYS then return end
+    local before = {}
+    for i = 1, #list - 1 do before[i] = list[i].p end -- the last day may be this very price
+    local mid = ns.calc.median(before)
+    if mid and mid > 0 and p > mid * P.WILD then return mid end
+end
+
 -- auctionPrice is the newest auction house price known for an item, when it was seen, where it
 -- came from, and how many were for sale (when known).
 --
@@ -304,7 +319,10 @@ function P.auctionPrice(id, now)
         if ok and (not own or (type(t) == "number" and t > own.t + P.OWN_EDGE)) then offer(p, t, r.name, n) end
     end
     -- When the newest price doesn't say how many were for sale, your own scan's count stands in.
-    return best, bestT, from, supply or (own and own.n)
+    supply = supply or (own and own.n)
+    local usual = P.usual(id, best, supply)
+    if usual then best, from = usual, P.USUAL end
+    return best, bestT, from, supply
 end
 
 -- price is an item's worth to you in copper: what you'd actually keep from selling it.
@@ -416,6 +434,7 @@ function P.trend(id)
     local list = P.book().hist and P.book().hist[id]
     if not list or #list < 2 then return end
     local last = list[#list]
+    if P.usual(id, last.p, last.n) then return end -- a silly listing isn't a trend
     local ps, ns_ = {}, {}
     for i = 1, #list - 1 do
         if list[i].d >= last.d - 8 then
@@ -458,6 +477,10 @@ local reading = false
 -- doesn't stutter, and keeps a price for every item. If anything goes wrong it stops there,
 -- once, rather than failing again every frame.
 local lastReadCount, lastReadAt = nil, 0
+-- Sometimes the game hands over only part of the list. A list with prices for far fewer items
+-- than the last one isn't used, unless the next one, a scan later, is as short: then the
+-- auction house really is that small.
+P.SHORT = 0.3
 local function readScan()
     if reading or not C_AuctionHouse or not C_AuctionHouse.GetNumReplicateItems then return end
     local total = ns.call(C_AuctionHouse.GetNumReplicateItems) or 0
@@ -469,6 +492,16 @@ local function readScan()
     local ticker
     local function finish()
         local now, n = time(), 0
+        local book = P.book()
+        for _ in pairs(listings) do n = n + 1 end
+        if n < (book.items or 0) * P.SHORT and not (book.short and now - book.short >= 15 * 60) then
+            book.short = book.short or now
+            lastReadCount, lastReadAt = total, now
+            ns.note("scanShort", n)
+            ns.print(("the auction house list was incomplete (%d items, %d last time), so your earlier prices are kept. Open the auction house again in 15 minutes for a new one."):format(n, book.items))
+            return
+        end
+        book.short = nil
         local watched = P.watched()
         for id, l in pairs(listings) do
             local p = P.marketPrice(l)
@@ -476,9 +509,7 @@ local function readScan()
             for _, e in ipairs(l) do supply = supply + e[2] end
             P.record(id, p, now, supply)
             if watched[id] and p then P.history(id, math.floor(p + 0.5), supply, now) end
-            n = n + 1
         end
-        local book = P.book()
         book.scanned, book.items = now, n
         lastReadCount, lastReadAt = total, now
         ns.note("scanRead", n)

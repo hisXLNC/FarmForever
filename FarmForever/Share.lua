@@ -246,7 +246,8 @@ function S.encodePrices(ids, book, realm)
     local t, parts = 0, {}
     for _, id in ipairs(ids) do
         local own = book.own[id]
-        if own and own.t > time() - 86400 then
+        -- A price too silly to believe isn't passed on.
+        if own and own.t > time() - 86400 and not ns.prices.usual(id, own.p, own.n) then
             parts[id] = own.p
             t = math.max(t, own.t)
         end

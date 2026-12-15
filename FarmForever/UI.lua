@@ -12,6 +12,7 @@ local MIN_COL = 36
 local R_RARE_KILLS = 50 -- kills counted on WoW: Forever before a drop never seen counts as rare
 local frame, rows, header, scroll, tabs, unsafeBox, emptyText = nil, {}, {}, 0, {}, nil, nil
 local data = {}
+local ranked = {}         -- the list before a click on a heading sorted it: best first
 local raw = {}            -- the list as ranked, before search and filters
 local search = ""         -- what's typed in the search box, lower case
 local cards, filterWidgets, rangeButtons, searchBox = {}, {}, {}, nil
@@ -133,11 +134,11 @@ local SPOT_COLS = {
     { key = "place", title = "Place", w = 190 },
     { key = "mobs", title = "Mobs", w = 150 },
     { key = "drops", title = "Main drops", w = 270, tip = "The items that make most of the money here, with what each sells for on the auction house now (from your scan, other players' scans, or another price addon you have loaded, whichever is newest). Grey prices are vendor prices: no auction house price is known yet, or the vendor pays more.\n\n|cffffaa333 listed|r: few are for sale, so it may sell slowly or for less.\n|cff8888886d old|r: the price hasn't been seen for that long (set how old counts in Settings).\n\nHover a row for drop chances and price trends." },
-    { key = "worth", title = "Expected", w = 120, sort = true, tip = "The best guess of what you'll make an hour here, and what the list is ranked by.\n\nUntil someone has farmed here it's the same as 'By your stats' (marked 'stats'). Once you or players like you farm here, it moves towards what was actually made: the more time farmed, the more the real results count, and your own time counts double. The trip there is allowed for when Polestar can time it." },
+    { key = "worth", title = "Expected", w = 120, tip = "The best guess of what you'll make an hour here, and what the list is ranked by.\n\nUntil someone has farmed here it's the same as 'By your stats' (marked 'stats'). Once you or players like you farm here, it moves towards what was actually made: the more time farmed, the more the real results count, and your own time counts double. The trip there is allowed for when Polestar can time it." },
     { key = "trip", title = "Trip", w = 60, tip = "How long it takes to get there from where you are, by Polestar's travel planner (flight paths and boats included). Needs Polestar." },
-    { key = "theory", title = "By your stats", titleAt = "By stats at %d", w = 95, sort = true, tip = "Worked out from your character alone: how fast your level, gear and spec should kill these mobs, how much resting that needs, the time to loot and walk to the next one, and what they drop at today's prices. Never changes because of what anyone actually made.\n\nWhere the mobs come back too slowly to keep you busy for an hour, it's worked out as a |cff66ccffloop|r with the spots next to it that are no more dangerous for you: you clear this one, then the best of those, and come back. Hover the row to see what the loop takes in." },
-    { key = "you", title = "You made", w = 80, sort = true, tip = "What you actually made an hour here, at about your current level." },
-    { key = "players", title = "Players like you", w = 110, sort = true, tip = "What players of about your level and gear made an hour here (the middle of them)." },
+    { key = "theory", title = "By your stats", titleAt = "By stats at %d", w = 95, tip = "Worked out from your character alone: how fast your level, gear and spec should kill these mobs, how much resting that needs, the time to loot and walk to the next one, and what they drop at today's prices. Never changes because of what anyone actually made.\n\nWhere the mobs come back too slowly to keep you busy for an hour, it's worked out as a |cff66ccffloop|r with the spots next to it that are no more dangerous for you: you clear this one, then the best of those, and come back. Hover the row to see what the loop takes in." },
+    { key = "you", title = "You made", w = 80, tip = "What you actually made an hour here, at about your current level." },
+    { key = "players", title = "Players like you", w = 110, tip = "What players of about your level and gear made an hour here (the middle of them)." },
     { key = "status", title = "For you", titleAt = "At level %d", w = 120, tip = "Whether you can farm here, judged against your character (or, when you pick another level, against you imagined at it):\n\n|cff55dd55safe|r: the mobs are at most 1 level above you, not elites, die in under a minute, and cost you less than 60% of your health each.\n|cffffaa33risky|r: 2 levels above you, or each kill costs most of your health, or players like you sometimes die there.\n|cffff5555can't|r: 3+ levels above you, elites (unless 'Include elite mobs' is ticked in Settings; then they're risky until you're 3 levels above them), would likely kill you, take over a minute each, or players like you often die there (hidden unless you tick 'Show places you can't farm').\n\nHealth cost uses your health and armor against the mobs' level. Hover a row for the reason." },
 }
 local GATHER_COLS = {
@@ -239,7 +240,7 @@ local function worthNote(id)
     local w = ns.prices.worth(id)
     if not w then return "" end
     if w.onAH then
-        local bits = { w.from or "auction house", "listed " .. C.money(w.ah), "5% cut off" }
+        local bits = { w.from or "auction house", (w.from == ns.prices.USUAL and "" or "listed ") .. C.money(w.ah), "5% cut off" }
         if w.keep and w.keep < 1 then bits[#bits + 1] = ("only %d for sale, counted at %d%%"):format(w.supply or 0, w.keep * 100 + 0.5) end
         return table.concat(bits, ", ")
     end
@@ -635,6 +636,139 @@ local function filtered(list)
 end
 ns.filterSpots = filtered
 
+-- Sorting by a column -------------------------------------------------------------------------
+-- What each column sorts by: a number or a piece of text for a row. Any column listed here
+-- can be clicked: once for its natural order (numbers biggest first, text A to Z), again for
+-- the other way round, and a third time to go back to the ranking.
+local STATUS_ORDER = { ok = 3, risky = 2, no = 1 }
+local function topNeed(row)
+    local most
+    for _, need in pairs(row.needs or {}) do most = math.max(most or 0, need) end
+    return most
+end
+local function byPlace(row) return plain(place(row)) end
+local function byDrops(row) return row.main and row.main[1] and plain(ns.itemName(row.main[1].id)) or nil end
+local function byStatus(row) return STATUS_ORDER[row.status] end
+local function rate(row) return (row.sec or 0) > 0 and row.value / row.sec * 3600 or nil end
+local SORTS = {
+    spots = {
+        place = byPlace, mobs = function(row) return plain(mobsText(row)) end, drops = byDrops,
+        worth = function(row) return row.worth or row.expected end, trip = function(row) return row.trip end,
+        theory = function(row) return row.theory end, you = function(row) return row.you end,
+        players = function(row) return row.players end, status = byStatus,
+    },
+    gather = {
+        place = byPlace, nodes = function(row) return plain(table.concat(row.names or {}, ", ")) end, drops = byDrops,
+        worth = function(row) return row.expected end, you = function(row) return row.you end,
+        players = function(row) return row.players end, needs = topNeed, status = byStatus,
+    },
+    dungeons = {
+        name = function(row) return plain(row.name) end, levels = function(row) return row.minLevel end,
+        you = function(row) return row.you end, players = function(row) return row.players end,
+        run = function(row) return row.perRun end, time = function(row) return row.minutes or row.playerMinutes end,
+        solo = function(row) return row.solo end,
+    },
+    history = {
+        when = function(row) return row.start end, place = function(row) return plain(spotPlace(row.spot)) end,
+        time = function(row) return row.sec end, kills = function(row) return row.kills end,
+        gold = function(row) return row.value end, gph = rate, bar = rate, level = function(row) return row.level end,
+    },
+    -- Places stay grouped by day: Day orders the days, the others order the places in each.
+    places = {
+        day = function(row) return row.day end, place = function(row) return plain(placeName(row)) end,
+        time = function(row) return row.sec end, bar = function(row) return row.sec end,
+        kills = function(row) return row.kills end, gold = function(row) return row.value end, gph = placeRate,
+    },
+}
+-- These read best smallest first: the nearest spot, the lowest level, the least skill.
+local SMALL_FIRST = { trip = true, levels = true, needs = true }
+
+local function sortState()
+    local all = ns.db.settings.sortBy
+    local st = type(all) == "table" and all[tab()] or nil
+    if st and SORTS[tab()][st.key] then return st end
+end
+
+-- sortBy is a click on a column's heading.
+function ns.sortBy(key)
+    if not SORTS[tab()][key] then return end
+    if type(ns.db.settings.sortBy) ~= "table" then ns.db.settings.sortBy = {} end
+    local st = sortState()
+    if not st or st.key ~= key then
+        ns.db.settings.sortBy[tab()] = { key = key }
+    elseif not st.flip then
+        st.flip = true
+    else
+        ns.db.settings.sortBy[tab()] = nil
+    end
+    scroll = 0
+    if finish then finish() end
+end
+
+-- sorts says whether the tab that's showing can be sorted by a column.
+function ns.sorts(key) return SORTS[tab()][key] ~= nil end
+
+-- sortMark is what a heading shows when the list is sorted by it.
+local function sortMark(col)
+    local st = sortState()
+    if not st then
+        return (col.key == "worth" and (tab() == "spots" or tab() == "gather")) and " v" or ""
+    end
+    if st.key ~= col.key then return "" end
+    return st.up and " ^" or " v"
+end
+
+-- sorted puts a list in the order of the column picked, keeping the order it came in where
+-- two rows are the same. Rows with nothing in that column go last either way; starred spots
+-- stay on top, and each day of the places log stays together under its totals.
+local function sorted(list)
+    local st = sortState()
+    if not st then return list end
+    local value = SORTS[tab()][st.key]
+    local t = tab()
+    local stars = (t == "spots" or t == "gather") and marks() or nil
+    local at, vals, group, out = {}, {}, {}, {}
+    local up -- smallest first?
+    for i, row in ipairs(list) do
+        at[row], out[i] = i, row
+        local v = value(row)
+        if v == "" then v = nil end
+        vals[row] = v
+        if up == nil and v ~= nil then
+            up = type(v) == "string" or SMALL_FIRST[st.key] or false
+            if st.flip then up = not up end
+        end
+    end
+    st.up = up or false
+    if t == "places" then
+        -- Each day is a group: its number is where the day comes, its totals row is first in it.
+        local days, order = {}, {}
+        for _, row in ipairs(list) do
+            if not days[row.day] then days[row.day] = true order[#order + 1] = row.day end
+        end
+        if st.key == "day" then table.sort(order, function(a, b) if up then return a < b end return a > b end) end
+        for i, day in ipairs(order) do days[day] = i end
+        for _, row in ipairs(list) do group[row] = days[row.day] * 2 - (row.total and 1 or 0) end
+        if st.key == "day" then vals = {} end
+    elseif stars then
+        for _, row in ipairs(list) do group[row] = stars[row.key] and 1 or 2 end
+    end
+    table.sort(out, function(a, b)
+        local ga, gb = group[a] or 0, group[b] or 0
+        if ga ~= gb then return ga < gb end
+        local va, vb = vals[a], vals[b]
+        if (va ~= nil) ~= (vb ~= nil) then return va ~= nil end
+        if va ~= nil and va ~= vb then
+            if type(va) ~= type(vb) then va, vb = tostring(va), tostring(vb) end
+            if up then return va < vb end
+            return va > vb
+        end
+        return at[a] < at[b]
+    end)
+    return out
+end
+ns.sortRows = sorted
+
 function ns.setSearch(text)
     search = (text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
     scroll = 0
@@ -727,7 +861,8 @@ local function layoutColumns()
         header[i]:ClearAllPoints()
         header[i]:SetPoint("TOPLEFT", frame, "TOPLEFT", x, HEAD_Y)
         header[i]:SetSize(w, 18)
-        header[i].text:SetText(colTitle(col) .. (((ns.db.settings.sort or "worth") == col.key and col.sort) and " v" or ""))
+        local mark = sortMark(col)
+        header[i].text:SetText(mark ~= "" and ("|cffffd100" .. colTitle(col) .. mark .. "|r") or colTitle(col))
         header[i].col = col
         header[i]:Show()
         if col.key == "bar" then barX, barW = x - 12 + 4, w end
@@ -822,14 +957,14 @@ local function cardList()
     elseif t == "dungeons" then
         local runs = 0
         for _, row in ipairs(data) do runs = runs + (row.runs or 0) end
-        local best = data[1]
+        local best = ranked[1]
         return {
             { "Best for you", best and (best.name .. " · " .. GOLD .. gph(best.expected) .. "|r") or DIMC .. "-|r" },
             { "Your runs at about your level", tostring(runs) },
         }
     end
     local best
-    for _, row in ipairs(data) do
+    for _, row in ipairs(ranked) do
         if row.status ~= "no" then best = row break end
     end
     local here
@@ -897,6 +1032,8 @@ finish = function()
     if not frame or not frame:IsShown() then return end
     local spots = tab() == "spots" or tab() == "gather"
     if spots then data = filtered(raw) elseif tab() == "places" then data = placesRows(ns.db.settings.placesRange) else data = raw end
+    ranked = data
+    data = sorted(data)
     barMax = nil
     if tab() == "history" then
         for _, h in ipairs(data) do barMax = math.max(barMax or 0, h.value / h.sec * 3600) end
@@ -949,7 +1086,7 @@ finish = function()
     end
     local footer = ""
     if #data > 0 and tab() == "history" then
-        footer = "Newest first. The bar compares each session's gold an hour. Hover a session for what you looted. Values at the prices when each session ended."
+        footer = (sortState() and "" or "Newest first. ") .. "The bar compares each session's gold an hour. Hover a session for what you looted. Values at the prices when each session ended."
     elseif tab() == "places" then
         local keep = ns.db.settings.placesKeep or 30
         local sec, value, n = 0, 0, 0
@@ -962,10 +1099,11 @@ finish = function()
                 keep <= 0 and "forever" or keep == 1 and "for today only" or ("for " .. keep .. " days"))
     elseif #data > 0 or spots then
         local hidden = spots and ns.hiddenCount() or 0
-        footer = ("%d %s, starred first, then best first. Expected = by your stats until you or players like you farm there. Click a star to keep a spot on top; right-click a row to hide it or route there.%s")
+        local by = sortState()
+        footer = ("%d %s, starred first, then " .. (by and "by the column you clicked" or "best first") .. ". Expected = by your stats until you or players like you farm there. Click a star to keep a spot on top; right-click a row to hide it or route there.%s")
             :format(#data, ({ dungeons = "dungeons", gather = "gathering spots" })[tab()] or "spots",
                 hidden > 0 and (" |cffffaa33%d hidden|r (/ff unhide brings them back)."):format(hidden) or "")
-        if tab() == "dungeons" then footer = ("%d dungeons, best first. Hover a row for details."):format(#data) end
+        if tab() == "dungeons" then footer = ("%d dungeons, " .. (by and "by the column you clicked" or "best first") .. ". Hover a row for details."):format(#data) end
     end
     if viewLevel and (tab() == "spots" or tab() == "dungeons") then
         footer = IMAGINED .. ("IMAGINED at level %d: blue figures are for you geared as well for that level as you are now, not your character as it is. Mine goes back to you.|r  "):format(viewLevel) .. footer
@@ -980,11 +1118,12 @@ function ns.refresh()
     local gathering = tab() == "gather"
     if levelBox and not levelBox:HasFocus() then levelBox:SetText(tostring(gathering and (viewSkill or ownSkill()) or s.level or "")) end
     if mineButton then mineButton:SetShown(((gathering and viewSkill) or (not gathering and s.imagined)) and true or false) end
-    local opts = { overhead = ns.db.settings.overhead, showUnsafe = ns.db.settings.showUnsafe, sort = ns.db.settings.sort }
+    local opts = { overhead = ns.db.settings.overhead, showUnsafe = ns.db.settings.showUnsafe }
     if tab() == "dungeons" then
         raw = ns.rank.dungeons(ns.db, ns.char, s, ns.price)
     elseif tab() == "gather" then
         opts.hideOthers = not ns.db.settings.gatherOthers
+        opts.showOthers = ns.db.settings.gatherOthers and true or false
         raw = ns.gather.spots(ns.db, ns.char, gatherStats(), ns.price, opts)
     elseif tab() == "history" then
         raw = historyRows()
@@ -1268,7 +1407,7 @@ local function build()
     others:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine("Off: only the nodes of the gathering professions you have, so a miner sees ore and no herbs. A spot with both is judged on what you can gather there.", 1, 1, 1, true)
-        GameTooltip:AddLine("On: every profession's nodes, with the ones you can't gather marked (tick 'Show can't farm' to list the spots that are all theirs).", 0.7, 0.7, 0.7, true)
+        GameTooltip:AddLine("On: every profession's nodes and spots, with the ones you can't gather marked. 'Show can't farm' is for the spots that need more skill than you have.", 0.7, 0.7, 0.7, true)
         GameTooltip:Show()
     end)
     others:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1297,20 +1436,18 @@ local function build()
         h.text = h:CreateFontString(nil, "OVERLAY", ns.skin.font("goldSmall"))
         h.text:SetPoint("LEFT", 4, 0)
         h:SetScript("OnClick", function(self)
-            if self.col.sort then
-                ns.db.settings.sort = ns.db.settings.sort ~= self.col.key and self.col.key or nil
-                ns.refresh()
-            end
+            ns.sortBy(self.col.key)
         end)
         h:SetScript("OnEnter", function(self)
-            if self.col.tip then
+            local sorts = ns.sorts(self.col.key)
+            if self.col.tip or sorts then
                 GameTooltip:SetOwner(self, "ANCHOR_TOP")
-                GameTooltip:AddLine(colTitle(self.col))
-                GameTooltip:AddLine(self.col.tip, 1, 1, 1, true)
+                if colTitle(self.col) ~= "" then GameTooltip:AddLine(colTitle(self.col)) end
+                if self.col.tip then GameTooltip:AddLine(self.col.tip, 1, 1, 1, true) end
                 if viewLevel and self.col.titleAt then
                     GameTooltip:AddLine(("Showing level %d: this is for you imagined at that level, geared as well for it as you are now for yours, not for your character as it is."):format(viewLevel), 0.4, 0.73, 1, true)
                 end
-                GameTooltip:AddLine("Click to sort by this.", 0.5, 0.8, 1)
+                if sorts then GameTooltip:AddLine("Click to sort by this. Click again to turn it round, and once more for the usual order.", 0.5, 0.8, 1, true) end
                 GameTooltip:Show()
             end
         end)

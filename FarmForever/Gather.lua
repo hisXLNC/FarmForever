@@ -131,8 +131,8 @@ local ENGLISH = { Alchemy = true, Blacksmithing = true, Cooking = true, Enchanti
     ["First Aid"] = true, Fishing = true, Herbalism = true, Inscription = true, Jewelcrafting = true,
     Leatherworking = true, Mining = true, Skinning = true, Tailoring = true }
 
--- need says whether you have the skill a node needs: nil when you do, else what's missing and
--- whether it's certain or not.
+-- need says whether you have the skill a node needs: nil when you do, else what's missing,
+-- whether it's certain or not, and whether it's the whole profession that's missing.
 local function need(me, obj)
     local o = ns.data and ns.data.objects and ns.data.objects[obj]
     if not o or not o[2] then return end
@@ -147,7 +147,7 @@ local function need(me, obj)
     for name in pairs(me.profs or {}) do
         if ENGLISH[name] then english = true break end
     end
-    return ("needs %s (you don't have it)"):format(prof), english
+    return ("needs %s (you don't have it)"):format(prof), english, true
 end
 
 -- spots ranks gathering spots: rows like farm spots, with node names instead of mobs.
@@ -271,14 +271,18 @@ function G.spots(db, char, me, price, opts)
         for obj in pairs(s.objs) do objs[#objs + 1] = obj end
         table.sort(objs, function(a, b) return (s.objs[a] or 0) > (s.objs[b] or 0) or ((s.objs[a] or 0) == (s.objs[b] or 0) and a < b) end)
         row.status = "ok"
+        local short -- a node here needs more skill in a profession you do have
         for _, obj in ipairs(objs) do
             names[#names + 1] = G.objectName(obj)
-            local why, certain = need(me, obj)
+            local why, certain, missing = need(me, obj)
             if why then
                 local st = certain and "no" or "risky"
                 if C.ORDER[st] > C.ORDER[row.status] then row.status, row.why = st, why end
+                if certain and not missing then short = true end
             end
         end
+        -- other: you can't gather here only because it's a profession you don't have.
+        row.other = row.status == "no" and not short
         -- The most skill any node here needs, by profession.
         row.needs = {}
         for _, obj in ipairs(objs) do
@@ -297,7 +301,10 @@ function G.spots(db, char, me, price, opts)
         join = function(a, n) return n.status ~= "no" and C.ORDER[n.status] <= C.ORDER[a.status] end })
     for _, row in ipairs(made) do
         row.expected = C.estimate(row.theory, row.players, row.playersTime, row.you, row.youTime)
-        if row.expected and row.expected > 0 and (row.status ~= "no" or opts.showUnsafe) then rows[#rows + 1] = row end
+        -- Asking for other professions lists their spots too, without having to ask for
+        -- everything you can't farm as well.
+        local listed = row.status ~= "no" or opts.showUnsafe or (opts.showOthers and row.other)
+        if row.expected and row.expected > 0 and listed then rows[#rows + 1] = row end
     end
     table.sort(rows, function(a, b)
         if a.expected ~= b.expected then return a.expected > b.expected end

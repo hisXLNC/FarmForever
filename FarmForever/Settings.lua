@@ -231,7 +231,7 @@ local function build()
     end
     button(f, 240, y + 5, "<", 24, function() stepFace(-1) end)
     button(f, 416, y + 5, ">", 24, function() stepFace(1) end)
-    note(f, "The typeface FarmForever's text is in. Default is narrow in the modern window and the game's own on the overlay. Fonts other addons share (LibSharedMedia) are listed too.", 40, y - 20)
+    note(f, "The typeface FarmForever's text is in. Default is the game's own; Arial Narrow fits more in a column. Fonts other addons share (LibSharedMedia) are listed too.", 40, y - 20)
     refreshers[#refreshers + 1] = function()
         local faces, i = faceNow()
         faceName:SetText(faces[i].name)

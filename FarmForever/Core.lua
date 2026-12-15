@@ -237,9 +237,8 @@ local FONTS = {
     gold = { "GameFontNormal", 12.5, 1, 0.82, 0 }, goldSmall = { "GameFontNormalSmall", 11.5, 0.72, 0.72, 0.74 },
     large = { "GameFontNormalLarge", 16, 1, 0.82, 0 }, huge = { "GameFontNormalHuge", 19, 1, 1, 1 },
 }
--- The typefaces to pick from in Settings. "default" is each look's own: narrow in the modern
--- window, the game's own on the overlay (so it matches the menu a right click on it opens)
--- and all through the classic look.
+-- The typefaces to pick from in Settings. "default" is the game's own, in both looks: Arial
+-- Narrow, the modern window's first default, read as squashed together, so it's now a choice.
 local NARROW = "Fonts\\ARIALN.TTF"
 local FACES = {
     { "default", "Default" }, { "game", "The game's own" }, { "narrow", "Arial Narrow", NARROW },
@@ -272,7 +271,7 @@ function SK.face(overlay)
     local key = ns.db and ns.db.settings.font or "default"
     if key == "default" then
         if not SK.modern() then return nil end
-        key = overlay and "game" or "narrow"
+        key = "game"
     end
     for _, f in ipairs(FACES) do
         if f[1] == key and f[3] then return f[3] end
@@ -295,7 +294,7 @@ local function paint(name, d, overlay)
     local file, size, flags = from:GetFont()
     local face = SK.face(overlay)
     if SK.modern() then
-        -- The modern sizes are for Arial Narrow; other faces run wider, so a point smaller.
+        -- The modern sizes were drawn for Arial Narrow; other faces run wider, so a point smaller.
         size, flags = d[2], ""
         if face and face:upper() ~= NARROW:upper() then size = size - 1 end
     end

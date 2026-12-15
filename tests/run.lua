@@ -362,6 +362,40 @@ test("item details are asked for a few at a time, and not while a quest window i
     check(W.itemAsks == 100 and P.askQueued() == 0, "each asked about once")
 end)
 
+test("prices: one silly listing, or half a list, doesn't replace what things really go for", function()
+    local W, ns = fresh()
+    local P, day = ns.prices, 86400
+    W.items[3857] = { name = "Coal", quality = 1, sell = 125 }
+    for d = 5, 1, -1 do P.history(3857, 500, 900, time() - d * day) end
+    P.record(3857, 5380000, time(), 1)
+    P.history(3857, 5380000, 1, time())
+    check(near(ns.price(3857), 500 * 0.95 * 0.7, 1), "one Coal at 538g counts at the usual price: " .. ns.price(3857))
+    check(P.trend(3857) == nil, "and isn't a trend")
+    check(ns.worthNote(3857):find("usual price", 1, true), "the tooltip says so")
+    check(#ns.share.encodePrices({ 3857 }, P.book(), "X-Horde") == 0, "nor is it shared")
+    P.record(3857, 5380000, time(), 400)
+    check(ns.price(3857) > 5000000, "with plenty for sale at it, it's the price")
+    P.record(3857, 1500, time(), 2)
+    check(near(ns.price(3857), 1500 * 0.95 * P.sellable(2), 1), "a few times dearer is believed")
+    W.items[9001] = { name = "Rare", quality = 3, sell = 100 }
+    P.record(9001, 5380000, time(), 1)
+    check(ns.price(9001) > 3000000, "with no days to compare with, the listing stands")
+    -- A list of far fewer items than last time.
+    local book = P.book()
+    book.items, book.scanned = 100, time() - day
+    P.record(3857, 500, time() - day, 900)
+    local function scan()
+        W.fire("REPLICATE_ITEM_LIST_UPDATE")
+        W.advance(10)
+    end
+    W.replicate = { { id = 3857, count = 1, buyout = 2000 } }
+    scan()
+    check(book.own[3857].p == 500 and book.items == 100, "part of a list isn't used: " .. book.own[3857].p)
+    W.advance(16 * 60)
+    scan()
+    check(book.own[3857].p == 2000 and book.items == 1 and not book.short, "as short again a scan later, it's believed")
+end)
+
 test("prices: your own scan beats another addon's unless theirs is clearly newer; your own auctions don't count", function()
     local W, ns = fresh()
     local P = ns.prices
@@ -1891,6 +1925,70 @@ test("an import keeps the spaces in names", function()
     check(n == 1 and ns.db.mobs[4290] and ns.db.mobs[4290].name == "Defias Bandit", "name: " .. tostring(ns.db.mobs[4290] and ns.db.mobs[4290].name))
 end)
 
+test("a click on any column heading sorts by it, again turns it round, once more undoes it", function()
+    local W, ns = fresh()
+    SlashCmdList.FARMFOREVER("")
+    ns.db.settings.tab = "spots"
+    local list = {
+        { key = "1429:1:1", map = 1429, cx = 1, cy = 1, status = "ok", mobs = { { name = "Kobold", info = { min = 5, max = 6 } } }, main = {}, expected = 300, worth = 300, theory = 100, trip = 600 },
+        { key = "1429:2:2", map = 1429, cx = 2, cy = 2, status = "no", mobs = { { name = "Bandit", info = { min = 5, max = 5 } } }, main = {}, expected = 200, worth = 200, theory = 400, you = 50 },
+        { key = "1436:3:3", map = 1436, cx = 3, cy = 3, status = "risky", mobs = { { name = "Golem", info = { min = 5, max = 5 } } }, main = {}, expected = 100, worth = 100, theory = 250, trip = 60 },
+    }
+    local function keys()
+        local out = {}
+        for _, r in ipairs(ns.sortRows(list)) do out[#out + 1] = r.key:sub(-1) end
+        return table.concat(out)
+    end
+    check(keys() == "123", "nothing clicked: as ranked")
+    for _, key in ipairs({ "place", "mobs", "drops", "worth", "trip", "theory", "you", "players", "status" }) do
+        check(ns.sorts(key), key .. " can be sorted by")
+    end
+    check(not ns.sorts("star"), "the star column can't")
+    ns.sortBy("theory")
+    check(keys() == "231", "a number: biggest first: " .. keys())
+    ns.sortBy("theory")
+    check(keys() == "132", "again: smallest first: " .. keys())
+    ns.sortBy("theory")
+    check(keys() == "123" and not (ns.db.settings.sortBy or {}).spots, "a third time: back to the ranking")
+    ns.sortBy("trip")
+    check(keys() == "312", "the trip is nearest first, a spot with none last: " .. keys())
+    ns.sortBy("trip")
+    check(keys() == "132", "turned round, the one with none is still last: " .. keys())
+    ns.sortBy("you")
+    check(keys() == "213", "a new column starts afresh; ties stay as ranked: " .. keys())
+    ns.sortBy("status")
+    check(keys() == "132", "safe, then risky, then can't: " .. keys())
+    ns.sortBy("mobs")
+    check(keys() == "231", "text is A to Z: " .. keys())
+    ns.toggleStar("1429:1:1")
+    check(keys() == "123", "a starred spot stays on top: " .. keys())
+    ns.toggleStar("1429:1:1")
+    ns.sortBy("star")
+    check(keys() == "231", "a column that can't be sorted by changes nothing")
+    -- Each tab remembers its own, and the places log stays grouped by day under its totals.
+    ns.db.settings.tab = "places"
+    check(not ns.db.settings.sortBy.places, "each tab has its own")
+    local places = {
+        { day = "2026-12-09", total = true, n = 2, sec = 500, kills = 5, value = 30 },
+        { day = "2026-12-09", zone = "Elwynn", sec = 400, kills = 1, value = 10 },
+        { day = "2026-12-09", zone = "Westfall", sec = 100, kills = 4, value = 20 },
+        { day = "2026-12-08", total = true, n = 1, sec = 900, kills = 9, value = 90 },
+        { day = "2026-12-08", zone = "Duskwood", sec = 900, kills = 9, value = 90 },
+    }
+    local function names()
+        local out = {}
+        for _, r in ipairs(ns.sortRows(places)) do out[#out + 1] = r.total and r.day:sub(-1) or r.zone:sub(1, 1) end
+        return table.concat(out)
+    end
+    ns.sortBy("kills")
+    check(names() == "9WE8D", "places sort inside their day: " .. names())
+    ns.sortBy("day")
+    check(names() == "8D9EW", "and Day turns the days round, oldest first: " .. names())
+    ns.sortBy("day")
+    check(names() == "9EW8D", "or newest first again: " .. names())
+    ns.db.settings.tab = "spots"
+end)
+
 test("the list can be searched, filtered, starred and hidden from", function()
     local W, ns = fresh()
     W.items[2318] = { name = "Light Leather", quality = 1, sell = 15 }
@@ -2071,7 +2169,7 @@ test("the overlay's rows can be switched off, and the classic look still opens",
     check(FarmForeverFrame:IsShown() and FarmForeverSettingsWindow:IsShown(), "window and settings open in the classic look")
 end)
 
-test("the overlay is in the game's own typeface, like its menus; the window keeps its own", function()
+test("the window and the overlay are in the game's own typeface until another is picked", function()
     local function font(file, size)
         local f = { file = file, size = size }
         function f:GetFont() return self.file, self.size, "" end
@@ -2093,8 +2191,8 @@ test("the overlay is in the game's own typeface, like its menus; the window keep
     local _, ns = fresh() -- the overlay is built as you log in, with these in place
     local own, menu = _G[ns.skin.font("small")], _G[ns.skin.font("small", true)]
     check(menu and menu.file == game, "the overlay's text is in the game's typeface")
-    check(own and own ~= menu and own.file ~= game, "the window's text isn't changed by that")
-    check(menu.size < own.size, "a little smaller, as that face runs wider")
+    check(own and own ~= menu and own.file == game, "and so is the window's: the narrow face read as squashed")
+    check(menu.size == own.size and own.size == 10.5, "a little smaller than the narrow face it was drawn for, as it runs wider")
     check(ns.skin.font("small", true) == ns.skin.font("small", true), "made once")
     check(FarmForeverOverlay and FarmForeverOverlay:IsShown() and FarmForeverFont_goldOverlay and FarmForeverFont_largeOverlay,
         "the overlay builds with it")
@@ -2120,7 +2218,7 @@ test("the overlay is in the game's own typeface, like its menus; the window keep
     ns.skin.fontsChanged()
     check(own.file == game, "a shared font that's gone falls back to the game's")
     ns.setFont("default")
-    check(own.file == "Fonts\\ARIALN.TTF" and menu.file == game, "default is back to each one's own")
+    check(own.file == game and menu.file == game, "default is back to the game's own")
     -- The classic look keeps the game's fonts and sizes until a typeface is picked.
     ns.db.settings.theme = "classic"
     ns.skin.fontsChanged()
@@ -2182,6 +2280,21 @@ test("gathering leaves out the professions you don't have, unless asked", functi
     ns.db.settings.gatherOthers = true
     ns.refresh()
     check(shown()["1429:6:6"], "and in it with Other professions ticked")
+    -- The two ticks don't depend on each other: Other professions lists their spots by itself,
+    -- and Show can't farm is what brings in the ones that need more skill.
+    ns.data.nodes[3] = { 1429, 8, 8, 0.85, 0.85, { 324, 6, 300 } }
+    ns.db.settings.showUnsafe = false
+    ns.refresh()
+    check(shown()["1429:6:6"] and shown()["1429:6:6"].status == "no" and shown()["1429:6:6"].other, "Other professions alone lists a herb spot, marked")
+    check(not shown()["1429:8:8"], "but not ore that needs more skill: that's Show can't farm")
+    ns.db.settings.gatherOthers = false
+    ns.refresh()
+    check(not shown()["1429:6:6"] and not shown()["1429:8:8"], "neither ticked: neither")
+    ns.db.settings.showUnsafe = true
+    ns.refresh()
+    check(shown()["1429:8:8"] and not shown()["1429:8:8"].other and not shown()["1429:6:6"], "Show can't farm alone: the ore, not the herbs")
+    ns.db.settings.gatherOthers = true
+    ns.refresh()
     ns.setViewSkill(600)
     check(ns.maxViewSkill() == 250 and ns.cardList()[3][1] == "Showing skill 250", "the skill picker stops at the most any node needs: " .. tostring(ns.cardList()[3][1]))
     ns.setViewSkill(nil)
