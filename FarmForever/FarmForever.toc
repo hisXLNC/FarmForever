@@ -12,6 +12,8 @@
 
 Core.lua
 Data.lua
+Dungeons.lua
+Cheese.lua
 Drops.lua
 Store.lua
 Check.lua

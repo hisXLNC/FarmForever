@@ -51,13 +51,15 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
 
 ## Using it
 
-- `/ff` opens the window, which has **Farm spots**, **Gathering**, **Dungeons**, **History** and **Places** tabs.
+- `/ff` opens the window, which has **Farm spots**, **Gathering**, **Dungeons**, **Class farms**, **History** and **Places** tabs.
   - **Cards** under the tabs sum up what the tab shows: the best spot for you now, the spot you're in and your kill speed; on History, today, the last 7 days, your best session and your average.
   - **Search** the farm spots and gathering spots by place, mob or what drops, and narrow them with **Safe only**, **This zone** and **Starred**.
   - **Star** a spot (click its star, or right-click the row) to keep it at the top. Right-click a row to **hide** a spot you don't want suggested; `/ff unhide` or Settings > Farming brings hidden spots back.
-  - Next to a price, an orange **3 listed** means few are for sale, so it may sell slowly or for less, and a grey **6d old** means the price hasn't been seen for that long (Settings > Prices sets how old counts). When the few for sale ask many times an item's usual price, its usual price counts instead.
+  - Next to a price, an orange **3 listed** means few are for sale, so it may sell slowly or for less, and a grey **6d old** means the price hasn't been seen for that long (Settings > Prices sets how old counts). When far fewer than usual are for sale, at many times an item's usual price, its usual price counts instead.
   - **Gathering** ranks herb and ore spots the same way, from what you and others gathered and every node in the game database, and marks the ones that need more skill than you have.
   - On Gathering, the **Skill needed** column says the most skill a node there needs (green when you have it), and **If skill were** shows what you could gather if your Mining or Herbalism were at another skill (only the ones you have; both if you have neither), up to the most any node needs. Nodes of a gathering profession you don't have are left out, so a miner sees ore and no herbs; tick **Other professions** to see them too. Tick **Show can't farm** to list the spots that need more skill than you have.
+  - **Dungeons** judges every dungeon as a farm for you alone: what a run of all you can kill makes and takes, what it makes an hour run after run, and whether you'd live through it. Each mob's real health, damage and loot are used, and how many come at you at once. **Safe** means you should manage all of it, **risky** that some of it is too much for you; hover a row to see which mobs. Bosses' soulbound gear counts at vendor price, and no more than 5 runs an hour count, as that's all the game allows. Runs you or players like you do alone move the estimate to what's really made; group runs are listed apart. It doesn't know about keys, or tricks of your class.
+  - **Class farms** lists the dungeons players of each class have found a way to farm alone: the trick, step by step, what it needs, what they say it makes, and the link to their own guide. It opens on your class; the buttons show the others. The gold is theirs, at their prices and in their gear.
   - **History** lists your past sessions: where, how long, how many kills and what you made an hour.
   - **Places** is a log of the time you spend in each place (zone and subzone), day by day, with your kills there and what you gained (coin, and items at what they sold for when you looted them). Time away (AFK) isn't counted. Settings > Your data sets how long it's kept: from today only to a year, or forever (30 days to start with).
   - Hover a spot to see each mob's kill time and value per kill, and its best drops.
@@ -210,6 +212,10 @@ The game database (`FarmForever/Data.lua`) is built by `tools/build_data.py` fro
 The commits used are named at the top of the file.
 
 The shared store (`FarmForever/Store.lua`) is built by `tools/store.lua` from the codes players send in, by the Store workflow.
+
+The class farms (`FarmForever/Cheese.lua`) are written by hand, in short, from players' own videos and written routes, which each one names and links. Farms Blizzard has emptied or punished people for are left out. They aren't part of the refresh below.
+
+What's in the dungeons (`FarmForever/Dungeons.lua`) is built by `tools/build_dungeons.py` from the [base world database](https://github.com/brotalnia/database) VMaNGOS starts from (GPL-2.0). It needs only Python and, as dungeons don't change, isn't part of the refresh below.
 
 The drop chances counted on WoW: Forever (`FarmForever/Drops.lua`) are built by `tools/build_drops.py` from the shared database of [Drop Tables](https://github.com/valcheffnet/DropTables): data by **Forever Drop Tables contributors, https://github.com/valcheffnet/DropTables**, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). It includes counts from Blackthornes Farmer (MIT license, Copyright (c) 2026 Blackthornes), "Data from Efficient Games (https://efficient.games), licensed under CC BY 4.0" and "Data from Everloot (https://everloot.app), CC BY-SA 4.0". FarmForever changed it: it added up the counts of every group size and turned them into each item's chance a kill drops it. `Drops.lua` is shared under CC BY-SA 4.0 like its source; [FarmForever/LICENSE-DropTables.txt](FarmForever/LICENSE-DropTables.txt) has the notices and the license. Only Drop Tables' data is used, none of its code.
 

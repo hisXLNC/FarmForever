@@ -106,7 +106,7 @@ local function itemInfo(id)
     end
     if not name then
         askLater(id)
-        local known = ns.data and ns.data.items and ns.data.items[id]
+        local known = ns.data and ns.data.items and ns.data.items[id] or ns.dungeonData and ns.dungeonData.items[id]
         if known then return known[1], known[2], known[3] or 0, known[4] == 1, false end
         return nil
     end
@@ -278,17 +278,22 @@ function P.addons()
     return names
 end
 
--- usual gives an item's usual price when the one given can't be believed: only a few are for
--- sale, and they ask many times what it went for on the days before (one Coal at 538g, when
--- it's 5s all week). Nothing when the price is believable or there are too few days to say.
-P.WILD, P.WILD_DAYS = 5, 2
+-- usual gives an item's usual price when the one given can't be believed: few are for sale
+-- (5, or a tenth of what there usually is), and they ask many times what it went for on the
+-- days before (one Coal at 538g, when it's 5s all week; 80 Wool Cloth at 25g, when there are
+-- thousands). Nothing when the price is believable or there are too few days to say.
+P.WILD, P.WILD_DAYS, P.WILD_SUPPLY = 5, 2, 0.1
 P.USUAL = "its usual price, as the few for sale ask far more"
 function P.usual(id, p, n)
-    if not p or not n or n > P.THIN then return end
+    if not p or not n then return end
     local list = P.book().hist and P.book().hist[id]
     if not list or #list <= P.WILD_DAYS then return end
-    local before = {}
-    for i = 1, #list - 1 do before[i] = list[i].p end -- the last day may be this very price
+    local before, supply = {}, {}
+    for i = 1, #list - 1 do -- the last day may be this very price
+        before[i] = list[i].p
+        supply[#supply + 1] = list[i].n
+    end
+    if n > math.max(P.THIN, (ns.calc.median(supply) or 0) * P.WILD_SUPPLY) then return end
     local mid = ns.calc.median(before)
     if mid and mid > 0 and p > mid * P.WILD then return mid end
 end
@@ -459,6 +464,7 @@ function P.watched()
     end
     -- Everything the game database says mobs drop.
     for id in pairs(ns.data and ns.data.items or {}) do set[id] = true end
+    for id in pairs(ns.dungeonData and ns.dungeonData.items or {}) do set[id] = true end
     return set
 end
 

@@ -16,6 +16,7 @@ local ranked = {}         -- the list before a click on a heading sorted it: bes
 local raw = {}            -- the list as ranked, before search and filters
 local search = ""         -- what's typed in the search box, lower case
 local cards, filterWidgets, rangeButtons, searchBox = {}, {}, {}, nil
+local classButtons = {}
 local frameW = W
 local barX, barW, barMax  -- where the bar column is, and what a full bar stands for
 local finish
@@ -172,13 +173,26 @@ local PLACES_COLS = {
     { key = "gph", title = "Per hour", w = 100 },
 }
 local DUNGEON_COLS = {
-    { key = "name", title = "Dungeon", w = 230 },
-    { key = "levels", title = "Levels seen", w = 90 },
-    { key = "you", title = "You made", w = 90 },
-    { key = "players", title = "Players like you", w = 120 },
-    { key = "run", title = "Per run", w = 90, tip = "What one run makes: yours, or the middle of players like you." },
-    { key = "time", title = "Run time", w = 90 },
-    { key = "solo", title = "", w = 110 },
+    { key = "name", title = "Dungeon", w = 210, tip = "Every dungeon, judged as a farm for you alone. Runs you or others did in a group are listed apart, marked 'group'." },
+    { key = "levels", title = "Mobs", w = 60, tip = "The levels of the mobs inside. For a group's runs, the levels of the players who did them." },
+    { key = "drops", title = "Main drops", w = 250, tip = "The items that make most of the money in a run, with auction house prices (white) or vendor prices (grey)." },
+    { key = "worth", title = "Expected", w = 120, tip = "What you should make an hour running it alone, over and over. Until someone has it's worked out (marked 'stats'): every mob in there you can kill, with its health, damage and loot from the game database, how many come at you at once, resting, and the way out and back in. Bosses' soulbound gear counts at vendor price. The game lets you into 5 new dungeons an hour, so a short one can't make more than 5 runs' worth.\n\nOnce you or players like you run it alone, it moves towards what was really made." },
+    { key = "run", title = "Per run", w = 80, tip = "What one run makes: yours, or the middle of players like you, or as worked out." },
+    { key = "time", title = "Run time", w = 70, tip = "How long one run takes: yours, or the middle of players like you, or as worked out." },
+    { key = "you", title = "You made", w = 80, tip = "What you made an hour there, at about your current level." },
+    { key = "players", title = "Players like you", w = 110, tip = "What players of about your level and gear made an hour there (the middle of them)." },
+    { key = "status", title = "Alone", titleAt = "Alone at %d", w = 110, tip = "Whether you can do it alone:\n\n|cff55dd55safe|r: you should manage all of it.\n|cffffaa33risky|r: some of it is too much for you, or will hurt. Hover the row to see what.\n|cffff5555can't|r: most of it is too much for you (tick 'Show can't farm' to list these).\n\nIt goes by your health, armor and damage against its mobs as they come, several at a time. It doesn't know about doors that need a key, or tricks of your class." },
+}
+-- Class farms: what players of each class have found to farm alone, from their own guides.
+local CHEESE_COLS = {
+    { key = "name", title = "Dungeon", w = 180 },
+    { key = "class", title = "Class", w = 80, tip = "The class it takes. Pick another above the list." },
+    { key = "title", title = "How", w = 250, tip = "The trick, in a few words. Hover the row for the steps; click it for the link to the player's own guide." },
+    { key = "gold", title = "They say", w = 90, tip = "What the players who do it say they make an hour, at their prices and in their gear. It isn't worked out for you. '-' means nobody says." },
+    { key = "per", title = "Per run", w = 80, tip = "What they say one run makes." },
+    { key = "time", title = "Run time", w = 70, tip = "How long they say one run takes. The game lets you into 5 new dungeons an hour, so runs under 12 minutes gain nothing." },
+    { key = "by", title = "From", w = 170, tip = "Whose guide it's from, and when they posted it. Older ones may have changed since." },
+    { key = "status", title = "Your level", w = 100, tip = "Whether you have the level it's done from. Most also need gear or a spec: hover the row." },
 }
 
 local COLOR = { ok = "|cff55dd55", risky = "|cffffaa33", no = "|cffff5555" }
@@ -457,18 +471,71 @@ end
 
 local function dungeonTooltip(owner, row)
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
-    GameTooltip:AddLine(row.name)
+    GameTooltip:AddLine(row.name .. (row.group and " (in a group)" or ""))
+    if row.farm then
+        if imaginedNote() then GameTooltip:AddLine(imaginedNote(), 0.4, 0.73, 1, true) end
+        if row.status ~= "ok" then
+            GameTooltip:AddLine((row.status == "no" and "You can't do it alone: " or "Careful: ") .. (row.why or "") .. ".", 1, row.status == "no" and 0.33 or 0.67, 0.2, true)
+        end
+        if row.theory then
+            GameTooltip:AddLine(("By your stats: %s, killing %d of its %d mobs%s."):format(gph(row.theory), row.able + 0.5, row.total + 0.5,
+                row.capped and ", at 5 runs an hour (the most the game allows)" or ""), 1, 1, 1, true)
+        end
+        -- The mobs there are most of, and the ones you can't kill.
+        local list = {}
+        for _, m in ipairs(row.mobs) do list[#list + 1] = m end
+        table.sort(list, function(a, b) return a.count > b.count or (a.count == b.count and a.npc < b.npc) end)
+        local shown, left = 0, 0
+        for _, m in ipairs(list) do
+            if shown < 6 or (m.status == "no" and shown < 12) then
+                shown = shown + 1
+                GameTooltip:AddDoubleLine(("  %s%s|r x%d"):format(COLOR[m.status], m.name, m.count + 0.5),
+                    ("%ds, %d%% of your health a pull, %s"):format(m.ttk + 0.5, m.share * 100 + 0.5, C.money(m.perKill)), 1, 1, 1, 0.8, 0.8, 0.8)
+            else
+                left = left + 1
+            end
+        end
+        if left > 0 then GameTooltip:AddLine(("  and %d more kinds"):format(left), 0.6, 0.6, 0.6) end
+        if row.main and #row.main > 0 then
+            GameTooltip:AddLine("A run drops about:", 1, 0.82, 0)
+            for _, d in ipairs(row.main) do
+                GameTooltip:AddDoubleLine(("  %.1fx %s"):format(d.per, ns.itemName(d.id)), C.money(d.value), 1, 1, 1, 0.8, 0.8, 0.8)
+            end
+        end
+    end
     if row.runs > 0 then GameTooltip:AddLine(("You: %d runs at about your level, %s."):format(row.runs, gph(row.you)), 1, 1, 1) end
     if row.playersN > 0 then
         GameTooltip:AddLine(("%d players like you: %s, about %d minutes a run."):format(row.playersN, gph(row.players), row.playerMinutes or 0), 1, 1, 1)
+    end
+    local class = ns.readStats().class
+    if not row.group and class then
+        for _, c in ipairs(ns.cheese.of(row.iid, row.wing, class)) do
+            GameTooltip:AddLine(("%ss farm this from level %d: %s%s. See Class farms."):format(ns.cheese.className(class, true), c.level,
+                c.part and (c.part .. ", ") or "", c.title), 0.5, 0.8, 1, true)
+        end
     end
     GameTooltip:AddLine("Gold per hour counts coin and items looted inside, at auction house prices.", 0.8, 0.8, 0.8, true)
     GameTooltip:Show()
 end
 
+local function cheeseTooltip(owner, row)
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:AddLine(ns.cheese.place(row.farm) .. ": " .. row.farm.title)
+    for _, l in ipairs(ns.cheese.text(row.farm)) do GameTooltip:AddLine(l[1], l[2], l[3], l[4], true) end
+    GameTooltip:AddLine("Click for this in a window, with the link to the whole guide.", 0.5, 0.8, 1, true)
+    GameTooltip:Show()
+end
+
+-- cheeseClass is the class whose farms are listed: the one picked, else yours.
+local function cheeseClass() return ns.db.settings.cheeseClass or ns.readStats().class or "ALL" end
+local function cheeseRows()
+    local side = ns.call(UnitFactionGroup, "player")
+    return ns.cheese.rows(cheeseClass(), ns.readStats().level or 1, side ~= "Neutral" and side or nil)
+end
+
 -- Filling the window ----------------------------------------------------------------------------
 
-local COLS = { spots = SPOT_COLS, gather = GATHER_COLS, dungeons = DUNGEON_COLS, history = HISTORY_COLS, places = PLACES_COLS }
+local COLS = { spots = SPOT_COLS, gather = GATHER_COLS, dungeons = DUNGEON_COLS, cheese = CHEESE_COLS, history = HISTORY_COLS, places = PLACES_COLS }
 local function tab() return COLS[ns.db.settings.tab] and ns.db.settings.tab or "spots" end
 local function cols() return COLS[tab()] end
 
@@ -663,10 +730,16 @@ local SORTS = {
         players = function(row) return row.players end, needs = topNeed, status = byStatus,
     },
     dungeons = {
-        name = function(row) return plain(row.name) end, levels = function(row) return row.minLevel end,
+        name = function(row) return plain(row.name) end, levels = function(row) return row.minLevel or row.ranLow end,
+        drops = byDrops, worth = function(row) return row.expected end, status = byStatus,
         you = function(row) return row.you end, players = function(row) return row.players end,
-        run = function(row) return row.perRun end, time = function(row) return row.minutes or row.playerMinutes end,
-        solo = function(row) return row.solo end,
+        run = function(row) return row.perRun end, time = function(row) return row.minutes end,
+    },
+    cheese = {
+        name = function(row) return ns.cheese.place(row.farm) end, class = function(row) return row.farm.class end,
+        title = function(row) return row.farm.title end, gold = function(row) return ns.cheese.mid(row.farm) end,
+        per = function(row) return row.farm.per and row.farm.per[2] end, time = function(row) return row.farm.run end,
+        by = function(row) return row.farm.day end, status = function(row) return row.farm.level end,
     },
     history = {
         when = function(row) return row.start end, place = function(row) return plain(spotPlace(row.spot)) end,
@@ -712,7 +785,7 @@ function ns.sorts(key) return SORTS[tab()][key] ~= nil end
 local function sortMark(col)
     local st = sortState()
     if not st then
-        return (col.key == "worth" and (tab() == "spots" or tab() == "gather")) and " v" or ""
+        return col.key == "worth" and " v" or ""
     end
     if st.key ~= col.key then return "" end
     return st.up and " ^" or " v"
@@ -795,12 +868,20 @@ local function setRow(r, row)
         texts = { ns.starText(row.key), place(row), names, dropsText(row), "|cffffd100" .. gph(row.expected) .. "|r" .. ((row.you or row.players) and "" or " |cff888888stats|r"),
             gph(row.you), row.players and (gph(row.players) .. " |cffaaaaaa(" .. row.playersN .. ")|r") or gph(nil), needsText(row),
             COLOR[row.status] .. (row.status == "ok" and "skill OK" or (row.why or "")) .. "|r" .. (row.loop and " |cff66ccffloop|r" or "") }
+    elseif tab() == "cheese" then
+        local f, none = row.farm, "|cff777777-|r"
+        texts = { ns.cheese.place(f), ns.cheese.className(f.class), f.title,
+            f.high and ("|cffffd100" .. ns.cheese.goldText(f) .. "|r") or none, ns.cheese.runText(f) or none, f.run and (f.run .. " min") or none,
+            f.by .. " |cff888888" .. ns.cheese.dayText(f.day) .. "|r", COLOR[row.status] .. row.why .. "|r" }
     elseif tab() == "dungeons" then
-        texts = { row.name, row.minLevel and (row.minLevel == row.maxLevel and tostring(row.minLevel) or (row.minLevel .. "-" .. row.maxLevel)) or "",
+        local low, high = row.minLevel or row.ranLow, row.maxLevel or row.ranHigh
+        local tag = (row.you or row.players) and "" or (viewLevel and (" " .. IMAGINED .. "imagined|r") or " |cff888888stats|r")
+        texts = { row.name, low and (low == high and tostring(low) or (low .. "-" .. high)) or "",
+            row.farm and dropsText(row) or "", "|cffffd100" .. gph(row.expected) .. "|r" .. tag,
+            row.perRun and C.money(row.perRun) or "|cff777777-|r", row.minutes and (math.floor(row.minutes + 0.5) .. " min") or "",
             gph(row.you), row.players and (gph(row.players) .. " |cffaaaaaa(" .. row.playersN .. ")|r") or gph(nil),
-            row.perRun and C.money(row.perRun) or "|cff777777-|r",
-            (row.minutes or row.playerMinutes) and (math.floor((row.minutes or row.playerMinutes) + 0.5) .. " min") or "",
-            row.solo > 0 and "|cff55dd55done solo|r" or "" }
+            row.farm and (COLOR[row.status] .. (row.status == "ok" and "safe" or row.status == "risky" and "risky" or "can't") .. "|r"
+                .. (row.solo > 0 and " |cff55dd55done|r" or "")) or (row.group and "|cffaaaaaagroup|r" or "|cff55dd55done|r") }
     else
         local tag = (row.you or row.players) and "" or (viewLevel and (" " .. IMAGINED .. "imagined|r") or " |cff888888stats|r")
         texts = { ns.starText(row.key), place(row), mobsText(row), dropsText(row), "|cffffd100" .. gph(row.expected) .. "|r" .. tag, trip(row.trip),
@@ -954,12 +1035,30 @@ local function cardList()
             { "Gained today", value > 0 and (GOLD .. C.money(value) .. "|r") or DIMC .. "-|r" },
             { "Most time today", top and (placeName(top) .. DIMC .. " · " .. placeTime(top.sec) .. "|r") or DIMC .. "-|r" },
         }
+    elseif t == "cheese" then
+        local now, best, later = 0, nil, nil
+        for _, row in ipairs(ranked) do
+            if row.status == "ok" then
+                now = now + 1
+                if not best and row.farm.high then best = row.farm end
+            elseif not (row.why or ""):find("only", 1, true) and (not later or row.farm.level < later.level) then
+                later = row.farm
+            end
+        end
+        return {
+            { "You have the level for", ("%d of %d"):format(now, #ranked) },
+            { "Most they say, at your level", best and (ns.cheese.place(best) .. " · " .. GOLD .. ns.cheese.goldText(best) .. "|r") or DIMC .. "-|r" },
+            { "Opens next", later and (ns.cheese.place(later) .. DIMC .. " · from level " .. later.level .. "|r") or DIMC .. "-|r" },
+        }
     elseif t == "dungeons" then
         local runs = 0
         for _, row in ipairs(data) do runs = runs + (row.runs or 0) end
-        local best = ranked[1]
+        local best
+        for _, row in ipairs(ranked) do
+            if row.farm and row.status ~= "no" then best = row break end
+        end
         return {
-            { "Best for you", best and (best.name .. " · " .. GOLD .. gph(best.expected) .. "|r") or DIMC .. "-|r" },
+            { viewLevel and ("Best alone at level " .. viewLevel) or "Best for you alone", best and (best.name .. " · " .. GOLD .. gph(best.expected) .. "|r") or DIMC .. "-|r" },
             { "Your runs at about your level", tostring(runs) },
         }
     end
@@ -1045,7 +1144,7 @@ finish = function()
     for _, t in ipairs(tabs) do
         ns.skin.active(t, t.key == tab())
     end
-    unsafeBox:SetShown(spots)
+    unsafeBox:SetShown(spots or tab() == "dungeons")
     for _, w in ipairs(filterWidgets) do w:SetShown(spots) end
     for _, w in ipairs(filterWidgets) do
         if w.key then w:SetChecked(ns.db.settings[w.key] and true or false) end
@@ -1053,6 +1152,10 @@ finish = function()
     for _, b in ipairs(rangeButtons) do
         b:SetShown(tab() == "places")
         ns.skin.active(b, b.range == (ns.db.settings.placesRange or "all"))
+    end
+    for _, b in ipairs(classButtons) do
+        b:SetShown(tab() == "cheese")
+        ns.skin.active(b, b.class == cheeseClass())
     end
     for _, w in ipairs(levelWidgets) do w:SetShown(tab() == "spots" or tab() == "dungeons" or tab() == "gather") end
     local others = rawget(frame, "othersBox")
@@ -1068,7 +1171,7 @@ finish = function()
     paintRows()
     if #data == 0 then
         local none = ({
-            dungeons = "No dungeon runs at about your level yet. Runs you do, and runs other players share, show up here.",
+            dungeons = "No dungeon you can do alone yet. Tick Show can't farm above to see them all. Runs you do, and runs other players share, show up here too.",
             gather = "No gathering spots yet. Herb and ore nodes you or other players gather show up here.",
             history = "No finished sessions yet. A session ends 5 minutes after your last kill, or when you start a new one.",
             places = "No places yet. The time you spend in each place, and what you kill and loot there, is logged here as you play.",
@@ -1103,7 +1206,10 @@ finish = function()
         footer = ("%d %s, starred first, then " .. (by and "by the column you clicked" or "best first") .. ". Expected = by your stats until you or players like you farm there. Click a star to keep a spot on top; right-click a row to hide it or route there.%s")
             :format(#data, ({ dungeons = "dungeons", gather = "gathering spots" })[tab()] or "spots",
                 hidden > 0 and (" |cffffaa33%d hidden|r (/ff unhide brings them back)."):format(hidden) or "")
-        if tab() == "dungeons" then footer = ("%d dungeons, " .. (by and "by the column you clicked" or "best first") .. ". Hover a row for details."):format(#data) end
+        if tab() == "dungeons" then footer = ("%d dungeons, " .. (by and "by the column you clicked" or "best first") .. ". Alone, except where marked group. Hover a row for what's inside and what you can't kill."):format(#data) end
+    end
+    if tab() == "cheese" then
+        footer = "From players' own guides, read on " .. ns.cheese.CHECKED .. ": the gold is what they say they made, not worked out for you, and a hotfix can end any of them. Hover a row for the steps, click it for the link."
     end
     if viewLevel and (tab() == "spots" or tab() == "dungeons") then
         footer = IMAGINED .. ("IMAGINED at level %d: blue figures are for you geared as well for that level as you are now, not your character as it is. Mine goes back to you.|r  "):format(viewLevel) .. footer
@@ -1120,7 +1226,9 @@ function ns.refresh()
     if mineButton then mineButton:SetShown(((gathering and viewSkill) or (not gathering and s.imagined)) and true or false) end
     local opts = { overhead = ns.db.settings.overhead, showUnsafe = ns.db.settings.showUnsafe }
     if tab() == "dungeons" then
-        raw = ns.rank.dungeons(ns.db, ns.char, s, ns.price)
+        raw = ns.rank.dungeons(ns.db, ns.char, s, ns.price, opts)
+    elseif tab() == "cheese" then
+        raw = cheeseRows()
     elseif tab() == "gather" then
         opts.hideOthers = not ns.db.settings.gatherOthers
         opts.showOthers = ns.db.settings.gatherOthers and true or false
@@ -1160,7 +1268,7 @@ function ns.refreshSoon()
     end)
 end
 
-ns._ui = { dropsText = dropsText, spotTooltip = spotTooltip, placesRows = placesRows, rows = function() return data end } -- for tests
+ns._ui = { dungeonTooltip = dungeonTooltip, cheeseTooltip = cheeseTooltip, dropsText = dropsText, spotTooltip = spotTooltip, placesRows = placesRows, rows = function() return data end } -- for tests
 
 -- Building the window ---------------------------------------------------------------------------
 
@@ -1231,7 +1339,7 @@ local function build()
     end)
     more:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-    for i, t in ipairs({ { "spots", "Farm spots" }, { "gather", "Gathering" }, { "dungeons", "Dungeons" }, { "history", "History" }, { "places", "Places" } }) do
+    for i, t in ipairs({ { "spots", "Farm spots" }, { "gather", "Gathering" }, { "dungeons", "Dungeons" }, { "cheese", "Class farms" }, { "history", "History" }, { "places", "Places" } }) do
         local b = ns.skin.button(f)
         b:SetSize(104, 22)
         b:SetPoint("TOPLEFT", 12 + (i - 1) * 108, -78)
@@ -1326,6 +1434,22 @@ local function build()
         end)
         b:Hide()
         rangeButtons[i] = b
+    end
+
+    -- Class farms: whose to show.
+    for i, class in ipairs({ "ALL", unpack(ns.cheese.CLASSES) }) do
+        local b = ns.skin.button(f)
+        b:SetSize(82, 22)
+        b:SetPoint("TOPLEFT", 12 + (i - 1) * 86, BAR2_Y)
+        b:SetText(class == "ALL" and "All" or ns.cheese.className(class))
+        b.class = class
+        b:SetScript("OnClick", function()
+            ns.db.settings.cheeseClass = class ~= ns.readStats().class and class or nil -- yours stays yours on another character
+            scroll = 0
+            ns.refresh()
+        end)
+        b:Hide()
+        classButtons[i] = b
     end
 
     unsafeBox = ns.skin.check(f)
@@ -1519,12 +1643,18 @@ local function build()
         end
         r:SetScript("OnEnter", function(self)
             if tab() == "dungeons" then dungeonTooltip(self, self.row)
+            elseif tab() == "cheese" then cheeseTooltip(self, self.row)
             elseif tab() == "history" then historyTooltip(self, self.row)
             elseif tab() == "places" then placesTooltip(self, self.row)
             else spotTooltip(self, self.row) end
         end)
         r:SetScript("OnLeave", function() GameTooltip:Hide() end)
         r:SetScript("OnClick", function(self, button)
+            if tab() == "cheese" and self.row then
+                GameTooltip:Hide()
+                ns.cheese.show(self.row.farm)
+                return
+            end
             if not (tab() == "spots" or tab() == "gather") or not self.row then return end
             local row = self.row
             if button == "RightButton" then

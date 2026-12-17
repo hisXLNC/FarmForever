@@ -28,6 +28,7 @@ local function fresh()
     -- Scenes play in an empty world; the game database has a test of its own.
     ns.realData, ns.data = ns.data, nil
     ns.realDrops, ns.drops = ns.drops, nil
+    ns.realDungeons, ns.dungeonData = ns.dungeonData, nil
     ns.realStore, ns.store = ns.store, nil
     W.advance(20) -- logging in: stats read, channel joined
     return W, ns
@@ -208,6 +209,160 @@ test("dungeon runs", function()
     check(rows[1] and rows[1].name == "Scarlet Monastery" and rows[1].you > 0, "dungeon ranked")
 end)
 
+test("dungeons are judged as farms for you alone", function()
+    local W, ns = fresh()
+    local R = ns.rank
+    W.items[4306] = { name = "Silk Cloth", quality = 1, sell = 150 }
+    -- Easy: 40 weak mobs two at a time and a boss. Half: as many again that would kill you.
+    ns.dungeonData = { items = {}, mobs = {
+            [1] = { "Weakling", 18, 20, 1, 1000, 100, 100, 0, { 4306, 100 }, nil, nil, 20 },
+            [2] = { "Brute", 29, 30, 1, 9000, 500, 500, 0, {}, nil, nil, 900 },
+            [3] = { "Boss", 21, 21, 3, 6000, 5000, 5000, 0, {}, nil, nil, 30 } },
+        dungeons = { { 36, "Easy", "", 10, { 1, 40, 2, 3, 1, 1 } }, { 43, "Half", "", 10, { 1, 40, 2, 2, 30, 2 } },
+            { 47, "Hard", "", 10, { 2, 40, 2 } }, { 33, "Shut", "", 55, { 1, 40, 2 } },
+            { 189, "Split", "East", 10, { 1, 40, 2 } }, { 189, "Split", "West", 10, { 1, 20, 1 } } } }
+    local me = { level = 30, class = "WARRIOR", hp = 2000, armor = 2000, mhAvg = 200, mhSpeed = 2, crit = 0 }
+    local function by(opts, char, crowd)
+        local out, order = {}, {}
+        for _, r in ipairs(R.dungeons({ crowd = crowd or {} }, char or { runs = {} }, me, ns.price, opts)) do
+            out[r.key] = r
+            order[#order + 1] = r.name
+        end
+        return out, order
+    end
+    local rows, order = by()
+    local easy, half = rows["36:"], rows["43:"]
+    check(easy and easy.status == "ok" and easy.able == 41, "all of the easy one can be done: " .. tostring(easy and easy.why))
+    check(near(easy.perRun, 40 * (100 + 150) + 5000, 1), "a run makes what its mobs drop: " .. easy.perRun)
+    check(near(easy.theory, easy.perRun * 60 / easy.minutes, 1) or easy.capped, "over and over for an hour")
+    check(half and half.status == "risky" and half.able == 40 and half.why:find("30 of its 70", 1, true), "half of it: " .. tostring(half and half.why))
+    check(half.perRun == 40 * 250, "and only what you can kill counts")
+    check(not rows["47:"] and not rows["33:"], "the ones you can't do are left out")
+    check(rows["189:East"] and rows["189:West"] and rows["189:East"].name == "Split: East", "wings are farms of their own")
+    for i = 2, #order do check(order[i] ~= nil, "ranked") end
+    rows = by({ showUnsafe = true })
+    check(rows["47:"].status == "no" and rows["47:"].why == "would likely kill you", "unless asked for: " .. tostring(rows["47:"].why))
+    check(rows["33:"].status == "no" and rows["33:"].why == "level 55 to get in", "too low to get in: " .. tostring(rows["33:"].why))
+    -- More at once hurts more, and the hourly limit on new dungeons holds.
+    ns.dungeonData.dungeons[7] = { 99, "Pack", "", 10, { 1, 40, 5 } }
+    ns.dungeonData.dungeons[8] = { 98, "Tiny", "", 10, { 1, 4, 1 } }
+    rows = by({ showUnsafe = true })
+    check(rows["99:"].mobs[1].share > rows["36:"].mobs[1].share * 4, "five at a time is far worse than two")
+    check(rows["98:"].capped and near(rows["98:"].theory, rows["98:"].perRun * 5, 1), "five runs an hour at most")
+    -- What was really made alone counts; a group's runs stay apart.
+    local function run(size, coin, runs) return { iid = 36, name = "Easy", plvl = 30, size = size, runs = runs, sec = 1800 * runs, coin = coin * runs, kills = 41 * runs, items = {} } end
+    rows = by({}, { runs = { a = run(1, 90000, 3), b = run(5, 10000, 2) } })
+    easy = rows["36:"]
+    check(near(easy.you, 180000, 1) and easy.runs == 3 and easy.expected > easy.theory and easy.expected < easy.you, "your own runs alone move the estimate")
+    check(near(easy.minutes, 30, 0.01) and easy.perRun == 90000, "and say what a run makes and takes")
+    check(rows["36group"] and rows["36group"].group and near(rows["36group"].you, 20000, 1), "the group's runs are a row of their own")
+    local brute = { iid = 47, name = "Hard", plvl = 30, size = 1, runs = 2, sec = 3600, coin = 50000, kills = 80, items = {} }
+    rows = by({}, { runs = { a = brute } })
+    check(rows["47:"] and rows["47:"].status == "ok", "one you've done alone twice can be done, whatever the figures say")
+    local split = { iid = 189, name = "Split", plvl = 30, size = 1, runs = 1, sec = 1800, coin = 5000, kills = 40, items = {} }
+    rows = by({}, { runs = { a = split } })
+    check(rows["189solo"] and not rows["189:East"].you, "a run in a dungeon with wings doesn't say which, so it's apart")
+    -- In the window, with every real dungeon.
+    ns.dungeonData = ns.realDungeons
+    ns.db.settings.tab, ns.db.settings.showUnsafe = "dungeons", true
+    SlashCmdList.FARMFOREVER("")
+    local shown = ns._ui.rows()
+    check(#shown == 22, "all 22 are listed: " .. #shown)
+    for _, r in ipairs(shown) do
+        GameTooltip.lines = {}
+        ns._ui.dungeonTooltip(FarmForeverFrame, r)
+        local text = table.concat(GameTooltip.lines, "\n")
+        check(text:find(r.name, 1, true) and (not r.theory or text:find("By your stats", 1, true)), "tooltip for " .. r.name)
+        if r.iid == 34 then check(r.status == "no" and r.why == "it's inside Stormwind", "the Horde doesn't get the Stockade") end
+    end
+    check(ns.cardList()[1][1] == "Best for you alone", "with the best one on a card")
+    for _, key in ipairs({ "name", "levels", "drops", "worth", "run", "time", "you", "players", "status" }) do
+        ns.sortBy(key)
+        check(ns.sorts(key) and #ns._ui.rows() == 22, "sorts by " .. key)
+    end
+end)
+
+test("class farms: what players do, by class", function()
+    local W, ns = fresh()
+    local Z = ns.cheese
+    local token, ids, per = {}, {}, {}
+    for _, c in ipairs(Z.CLASSES) do token[c] = true end
+    local known = {}
+    for _, d in ipairs(ns.realDungeons.dungeons) do
+        known[d[1]] = d[2]
+        known[d[1] .. d[3]] = true
+    end
+    for _, f in ipairs(Z.farms) do
+        check(not ids[f.id] and token[f.class], "one of a kind, for a class: " .. f.id)
+        ids[f.id] = true
+        per[f.class] = (per[f.class] or 0) + 1
+        check(not f.iid or known[f.iid] == f.name, f.id .. " is called as the dungeon is: " .. tostring(f.iid and known[f.iid]))
+        check(not f.wing or known[f.iid .. f.wing], f.id .. "'s wing is one")
+        check(f.level >= 10 and f.level <= 60 and #f.steps > 0 and f.needs and f.spec and f.by, f.id .. " says what it takes")
+        check((f.low == nil) == (f.high == nil) and (not f.high or f.low <= f.high), f.id .. "'s gold")
+        check(f.url:match("^https://[%w%.]+/") and f.day >= 1101 and f.day <= 1217, f.id .. " says where it's from")
+        -- What they say an hour can't be far off what a run makes, at 5 runs an hour or fewer.
+        if f.per and f.run and f.high then
+            local most = f.per[2] * math.min(5, 60 / f.run)
+            check(f.high <= most * 1.25, ("%s: %d an hour, but %d by its runs"):format(f.id, f.high, most))
+        end
+    end
+    for _, c in ipairs(Z.CLASSES) do check((per[c] or 0) >= 2, c .. " has some: " .. (per[c] or 0)) end
+    check(Z.goldText({ low = 55, high = 83 }) == "55-83g/h" and Z.goldText({ low = 85, high = 85 }) == "85g/h" and not Z.goldText({}), "gold in words")
+    check(Z.runText({ per = { 6.5, 12.5 } }) == "6.5-12.5g" and Z.dayText(1207) == "7 Dec", "a run's, and the day")
+    -- What you have the level for comes first, and the other faction's never does.
+    local rows = Z.rows("PALADIN", 25, "Horde")
+    check(rows[1].farm.id == "rfc-paladin" and rows[1].status == "ok", "Ragefire Chasm at 25")
+    for _, r in ipairs(Z.rows("PALADIN", 60, "Horde")) do
+        if r.farm.side == "Alliance" then check(r.status == "no" and r.why == "Alliance only", "no Stockade for the Horde") end
+    end
+    check(Z.rows("PALADIN", 60, "Alliance")[1].farm.id == "stocks-paladin", "best gold first")
+    check(#Z.rows("ALL", 60) == #Z.farms, "all of them")
+    check(#Z.of(189, "Graveyard", "HUNTER") == 1 and #Z.of(189, "Library", "HUNTER") == 0, "by wing")
+    check(Z.dated({ iid = 230, high = 50, day = 1123 }) and not Z.dated({ iid = 34, high = 50, day = 1123 }), "old figures for the tough ones are marked")
+    -- In the window: your class first, others at a click.
+    ns.db.settings.tab = "cheese"
+    SlashCmdList.FARMFOREVER("")
+    local shown = ns._ui.rows()
+    check(#shown == per.WARRIOR and shown[1].farm.class == "WARRIOR", "opens on your class: " .. #shown)
+    check(ns.cardList()[3][2]:find("from level 60", 1, true), "says what opens next: " .. ns.cardList()[3][2])
+    ns.db.settings.cheeseClass = "ALL"
+    ns.refresh()
+    check(#ns._ui.rows() == #Z.farms, "All shows all")
+    for _, r in ipairs(ns._ui.rows()) do
+        GameTooltip.lines = {}
+        ns._ui.cheeseTooltip(FarmForeverFrame, r)
+        local text = table.concat(GameTooltip.lines, "\n")
+        check(text:find(r.farm.name, 1, true) and text:find("1. ", 1, true) and text:find("You need", 1, true), "tooltip for " .. r.farm.id)
+    end
+    for _, key in ipairs({ "name", "class", "title", "gold", "per", "time", "by", "status" }) do
+        ns.sortBy(key)
+        check(ns.sorts(key) and #ns._ui.rows() == #Z.farms, "sorts by " .. key)
+    end
+    local win = Z.show(Z.farms[1])
+    check(win:IsShown() and win.url == Z.farms[1].url, "the guide opens with its link")
+end)
+
+test("the dungeon data is whole", function()
+    local _, ns = fresh()
+    local d, seen = ns.realDungeons, {}
+    for _, e in ipairs(d.dungeons) do
+        seen[e[2]] = (seen[e[2]] or 0) + 1
+        check(e[4] >= 1 and e[4] <= 60 and #e[5] % 3 == 0 and #e[5] >= 3, e[2] .. " shape")
+        for i = 1, #e[5], 3 do
+            check(d.mobs[e[5][i]] and e[5][i + 1] > 0 and e[5][i + 2] >= 1 and e[5][i + 2] <= 5, e[2] .. " mob " .. e[5][i])
+        end
+    end
+    check(seen["Scarlet Monastery"] == 4 and seen["Deadmines"] == 1 and seen["Zul'Farrak"] == 1, "the dungeons are there")
+    for id, m in pairs(d.mobs) do
+        local ok = type(m[1]) == "string" and m[2] >= 1 and m[3] >= m[2] and m[5] > 0 and m[6] <= m[7] and m[12] and m[12] >= 0
+        for _, list in ipairs({ m[9], m[10] or {} }) do
+            for i = 1, #list, 2 do ok = ok and d.items[list[i]] and list[i + 1] > 0 end
+        end
+        if not ok then check(false, "mob " .. id .. " " .. tostring(m[1])) end
+    end
+end)
+
 test("sharing: messages go out and come back the same", function()
     local W, ns = fresh()
     W.items[4306] = { name = "Silk Cloth", quality = 1, sell = 150 }
@@ -373,6 +528,8 @@ test("prices: one silly listing, or half a list, doesn't replace what things rea
     check(P.trend(3857) == nil, "and isn't a trend")
     check(ns.worthNote(3857):find("usual price", 1, true), "the tooltip says so")
     check(#ns.share.encodePrices({ 3857 }, P.book(), "X-Horde") == 0, "nor is it shared")
+    P.record(3857, 5380000, time(), 80)
+    check(near(ns.price(3857), 500 * 0.95 * P.sellable(80), 1), "nor 80 of them, when there are usually 900: " .. ns.price(3857))
     P.record(3857, 5380000, time(), 400)
     check(ns.price(3857) > 5000000, "with plenty for sale at it, it's the price")
     P.record(3857, 1500, time(), 2)

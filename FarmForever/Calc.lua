@@ -119,7 +119,8 @@ function C.theory(s, info, mlvl, valuePerKill, overhead)
     local ttk = C.mobHP(info, mlvl) / dps
     local armor = s.armor or 0
     local mitigation = armor / (armor + 400 + 85 * mlvl)
-    local taken = C.mobDPS(mlvl, info and info.cls) * (1 - mitigation) * ttk * (1 + 0.08 * math.max(0, mlvl - plvl))
+    -- A dungeon mob's own damage is known (Dungeons.lua); the rest go by their level and kind.
+    local taken = (info and info.dps or C.mobDPS(mlvl, info and info.cls)) * (1 - mitigation) * ttk * (1 + 0.08 * math.max(0, mlvl - plvl))
     local hp = s.hp or interp(MOB_HP, plvl)
     local share = taken / hp
     local rest = share > 0.25 and share * 25 or 0 -- eating back up takes about 25 seconds from empty

@@ -92,21 +92,24 @@ function R.blend(base, counted, kills, extra)
     return loot, left
 end
 
-local mobCache, cacheFor, dropsFor = {}, nil, nil
+local mobCache, insideCache, cacheFor, dropsFor = {}, {}, nil, nil
 -- dataMob reads a mob from the game database: name, levels, class, health, coin and loot, its
--- loot as counted on WoW: Forever blended in (counted: how many kills that was).
-function R.dataMob(npc)
+-- loot as counted on WoW: Forever blended in (counted: how many kills that was). With inside, it
+-- reads a dungeon's mob (Dungeons.lua) instead of one out in the world.
+function R.dataMob(npc, inside)
     local all = ns.data and ns.data.mobs
     local drops = ns.drops and ns.drops.mobs
-    if cacheFor ~= all or dropsFor ~= drops then mobCache, cacheFor, dropsFor = {}, all, drops end
-    local d = all and all[npc]
+    if cacheFor ~= all or dropsFor ~= drops then mobCache, insideCache, cacheFor, dropsFor = {}, {}, all, drops end
+    local d
+    if inside then d = ns.dungeonData and ns.dungeonData.mobs[npc] else d = all and all[npc] end
     if not d then return end
-    local m = mobCache[npc]
+    local cache = inside and insideCache or mobCache
+    local m = cache[npc]
     if m then return m end
     m = { name = d.name or d[1], min = d.min or d[2], max = d.max or d[3], rank = d.rank or d[4] or 0,
         health = d.health or d[5], minCoin = d.minCoin or d[6], maxCoin = d.maxCoin or d[7],
         world = d.worldDropValue or d[8] or 0, loot = d.loot or d[9] or {}, skin = d.skinning or d[10],
-        extra = d.extraDrops or d[11], hp = {} }
+        extra = d.extraDrops or d[11], dps = d[12], hp = {} }
     m.min, m.max = m.min or m.max, m.max or m.min
     if not m.max then return end
     m.cls = RANK_CLS[m.rank] or "normal"
@@ -124,7 +127,7 @@ function R.dataMob(npc)
             if #m.skin == 0 then m.skin = nil end
         end
     end
-    mobCache[npc] = m
+    cache[npc] = m
     return m
 end
 
@@ -519,19 +522,128 @@ function R.spots(db, char, me, price, opts)
     return rows
 end
 
--- dungeons ranks dungeons by gold per hour from your runs and those of players like you.
-function R.dungeons(db, char, me, price)
+-- Dungeons -------------------------------------------------------------------------------------
+
+R.RUN_LOOT = 8          -- seconds to loot a dungeon mob and get to the next: they stand close together
+R.RUN_RESET = 90        -- seconds a run takes on top: walking out, resetting the dungeon, walking in
+R.RUNS_PER_HOUR = 5     -- the game lets you into this many new dungeons an hour
+R.BOSS_TTK = 4          -- a boss may take this many times as long to kill as a farmed mob may
+R.WHOLE_RUN = 0.97      -- being able to kill this much of a dungeon is as good as all of it
+-- Dungeons inside one side's capital, which the other side can't farm.
+R.CITY_DUNGEON = { [34] = { "Alliance", "Stormwind" }, [389] = { "Horde", "Orgrimmar" } }
+R.HALF_RUN = 0.5        -- and with less than this, what you can't kill is in the way
+
+-- soloMob judges one of a dungeon's mobs for you alone. They come several at a time (pull), and
+-- you kill them one after the other while the rest go on hitting you.
+local function soloMob(me, dm, pull, count, value, skinning)
+    local info = dm
+    if dm.cls == "worldboss" then info = setmetatable({ cls = "rareelite" }, { __index = dm }) end
+    local th = C.theory(me, info, dm.max, value, 0)
+    local alone = th.share > 0.25 and th.share * 25 or 0 -- the rest theory allows for after one mob
+    local share = th.share * pull * (pull + 1) / 2
+    local secs = th.ttk + R.RUN_LOOT + skinning + (th.rest - alone) + (share > 0.25 and share * 25 / pull or 0)
+    local judged = { share = share, ttk = count < 1.5 and dm.cls ~= "normal" and th.ttk / R.BOSS_TTK or th.ttk }
+    local status, why = C.safety(me, info, dm.max, judged, nil, nil, true)
+    if why == "you'd lose most of your health each kill" then why = "you'd lose most of your health each pull" end
+    return status, why, secs, share, th.ttk
+end
+
+-- soloFarm works out a dungeon (one of Dungeons.lua's) as a farm for you alone: what a run of
+-- all you can kill in it makes and takes, and whether you can.
+function R.soloFarm(d, me, price, trend)
+    local iid, name, wing, enter, list = d[1], d[2], d[3], d[4], d[5]
+    local row = { key = iid .. ":" .. wing, iid = iid, name = wing ~= "" and (name .. ": " .. wing) or name, wing = wing,
+        enter = enter, farm = true, mobs = {}, runs = 0, playersN = 0, solo = 0 }
+    local total, able, risky, value, secs = 0, 0, 0, 0, R.RUN_RESET
+    local items, cant, warn = {}, {}, {}
+    for i = 1, #list, 3 do
+        local npc, n, pull = list[i], list[i + 1], list[i + 2]
+        local dm = R.dataMob(npc, true)
+        if dm then
+            local v, per = R.dataValue(dm, price, me)
+            local skinning = dm.skin and R.skins(me, dm) and R.SKIN_SECONDS or 0
+            local status, why, each, share, ttk = soloMob(me, dm, pull, n, v, skinning)
+            total = total + n
+            row.minLevel, row.maxLevel = math.min(row.minLevel or 99, dm.min), math.max(row.maxLevel or 0, dm.max)
+            if status == "no" then
+                cant[why] = (cant[why] or 0) + n
+            else
+                able, value, secs = able + n, value + n * v, secs + n * each
+                if status == "risky" then risky = risky + n warn[why] = (warn[why] or 0) + n end
+                for id, q in pairs(per) do items[id] = (items[id] or 0) + n * q end
+            end
+            row.mobs[#row.mobs + 1] = { npc = npc, name = dm.name, info = dm, count = n, pull = pull, status = status, why = why,
+                perKill = v, share = share, ttk = ttk }
+        end
+    end
+    if total == 0 then return end
+    local function most(t)
+        local best
+        for why, n in pairs(t) do
+            if not best or n > t[best] or (n == t[best] and why < best) then best = why end
+        end
+        return best
+    end
+    row.total, row.able = total, able
+    row.status = "ok"
+    local city, side = R.CITY_DUNGEON[iid], ns.call(UnitFactionGroup, "player")
+    if city and side and side ~= "Neutral" and side ~= city[1] then
+        row.status, row.why = "no", "it's inside " .. city[2]
+    elseif (me.level or 1) < enter then
+        row.status, row.why = "no", ("level %d to get in"):format(enter)
+    elseif able / total < R.HALF_RUN then
+        row.status, row.why = "no", most(cant)
+    elseif able / total < R.WHOLE_RUN then
+        row.status, row.why = "risky", ("%d of its %d mobs are too much for you: %s"):format(total - able + 0.5, total + 0.5, most(cant))
+    elseif risky / total > 0.2 then
+        row.status, row.why = "risky", most(warn)
+    end
+    if able > 0 then
+        row.perRun, row.minutes = value, secs / 60
+        row.capped = 3600 / secs > R.RUNS_PER_HOUR or nil
+        row.theory = value * math.min(3600 / secs, R.RUNS_PER_HOUR)
+        row.expected = row.theory
+        row.main = R.mainDrops(items, price, trend)
+    end
+    return row
+end
+
+-- dungeons ranks dungeons by gold an hour. Every dungeon is judged as a farm for you alone
+-- (solo, from Dungeons.lua), and moves from what it should make to what you and players like you
+-- made there alone. Runs in a group are listed apart, as what they make says nothing about
+-- farming alone. Dungeons you can't do alone are left out unless asked for (opts.showUnsafe).
+function R.dungeons(db, char, me, price, opts)
+    opts = opts or {}
+    local rawPrice, prices = price, {}
+    price = function(id)
+        local p = prices[id]
+        if not p then p = rawPrice(id) prices[id] = p end
+        return p
+    end
+    local trend = opts.trend or (ns.prices and ns.prices.trend)
+    local level = me.level or 1
+    local farms, wings = {}, {}
+    for _, d in ipairs(ns.dungeonData and ns.dungeonData.dungeons or {}) do
+        local row = R.soloFarm(d, me, price, trend)
+        if row then
+            farms[#farms + 1] = row
+            wings[row.iid] = (wings[row.iid] or 0) + 1
+            -- A run says which dungeon it was, not which wing, so the wings go without.
+            if wings[row.iid] == 1 and row.wing == "" then farms[row.iid .. "solo"] = row end
+        end
+    end
     local list = {}
     local function entry(a)
-        local e = list[a.iid]
+        local solo = a.size == 1
+        local key = a.iid .. (solo and "solo" or "group")
+        local e = list[key]
         if not e then
-            e = { iid = a.iid, name = a.name, you = { value = 0, sec = 0, runs = 0 }, players = {}, levels = {} }
-            list[a.iid] = e
+            e = { key = key, iid = a.iid, name = a.name, solo = solo, you = { value = 0, sec = 0, runs = 0 }, players = {}, levels = {} }
+            list[key] = e
         end
         if a.name and a.name ~= "" then e.name = a.name end
         return e
     end
-    local level = me.level or 1
     for _, a in pairs(char.runs) do
         local e = entry(a)
         e.levels[#e.levels + 1] = a.plvl
@@ -544,37 +656,54 @@ function R.dungeons(db, char, me, price)
             local e = entry(a)
             e.levels[#e.levels + 1] = a.plvl
             if C.similar(me, a) then
-                local p = e.players[sender] or { value = 0, sec = 0, runs = 0, solo = 0 }
+                local p = e.players[sender] or { value = 0, sec = 0, runs = 0 }
                 e.players[sender] = p
                 p.value, p.sec, p.runs = p.value + R.valueOf(a, price), p.sec + a.sec, p.runs + a.runs
-                if a.size == 1 then p.solo = p.solo + a.runs end
             end
         end
     end
     local rows = {}
     for _, e in pairs(list) do
-        local row = { iid = e.iid, name = e.name or ("Dungeon " .. e.iid), runs = e.you.runs }
-        if e.you.sec > 0 then
-            row.you, row.minutes = e.you.value / e.you.sec * 3600, e.you.sec / e.you.runs / 60
-        end
-        local gph, mins, solo, perRun = {}, {}, 0, {}
+        local farm = farms[e.key]
+        local row = farm or { key = e.key, iid = e.iid, name = e.name or ("Dungeon " .. e.iid), group = not e.solo or nil }
+        row.runs = e.you.runs
+        if e.you.sec > 0 then row.you = e.you.value / e.you.sec * 3600 end
+        local gph, mins, perRun, playersTime, theirs = {}, {}, {}, 0, 0
         for _, p in pairs(e.players) do
             gph[#gph + 1] = p.value / p.sec * 3600
             perRun[#perRun + 1] = p.value / p.runs
             mins[#mins + 1] = p.sec / p.runs / 60
-            solo = solo + p.solo
+            playersTime, theirs = playersTime + p.sec, theirs + p.runs
         end
-        row.playersN, row.players, row.playerMinutes, row.solo = #gph, C.median(gph), C.median(mins), solo
-        row.expected = row.you or row.players
-        -- What one run makes: yours, else the middle of players like you.
-        row.perRun = e.you.runs > 0 and e.you.value / e.you.runs or C.median(perRun)
-        table.sort(e.levels)
-        row.minLevel, row.maxLevel = e.levels[1], e.levels[#e.levels]
-        if row.expected then rows[#rows + 1] = row end
+        row.playersN, row.players, row.playerMinutes = #gph, C.median(gph), C.median(mins)
+        row.solo = e.solo and e.you.runs + theirs or 0
+        -- What one run makes and takes: yours, else the middle of players like you, else as worked out.
+        if e.you.runs > 0 then
+            row.perRun, row.minutes = e.you.value / e.you.runs, e.you.sec / e.you.runs / 60
+        elseif #gph > 0 then
+            row.perRun, row.minutes = C.median(perRun), row.playerMinutes
+        end
+        if farm then
+            row.expected = C.estimate(row.theory, row.players, playersTime, row.you, e.you.sec)
+            -- Done alone by you, or a few times by players like you: it can be done.
+            if row.status ~= "ok" and (e.you.runs >= 2 or theirs >= 5) then row.status, row.why = "ok", nil
+            elseif row.status == "no" and row.solo > 0 then
+                row.status, row.why = "risky", (row.why or "") .. ", but it's been done alone"
+            end
+        else
+            row.expected = row.you or row.players
+            table.sort(e.levels)
+            row.ranLow, row.ranHigh = e.levels[1], e.levels[#e.levels]
+            if row.expected then rows[#rows + 1] = row end
+        end
+    end
+    for _, row in ipairs(farms) do
+        if row.status ~= "no" or opts.showUnsafe then rows[#rows + 1] = row end
     end
     table.sort(rows, function(a, b)
-        if a.expected ~= b.expected then return a.expected > b.expected end
-        return a.iid < b.iid
+        local x, y = a.expected or 0, b.expected or 0
+        if x ~= y then return x > y end
+        return a.key < b.key
     end)
     return rows
 end
