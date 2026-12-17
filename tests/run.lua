@@ -316,7 +316,12 @@ test("class farms: what players do, by class", function()
     for _, r in ipairs(Z.rows("PALADIN", 60, "Horde")) do
         if r.farm.side == "Alliance" then check(r.status == "no" and r.why == "Alliance only", "no Stockade for the Horde") end
     end
-    check(Z.rows("PALADIN", 60, "Alliance")[1].farm.id == "stocks-paladin", "best gold first")
+    check(Z.rows("PALADIN", 60, "Alliance")[1].farm.id == "zf-paladin", "what most make decides, not the biggest claim")
+    for _, f in ipairs(Z.farms) do
+        check(not (f.most and f.high) or f.most <= f.high, f.id .. ": most make no more than the best claimed")
+    end
+    check(Z.rows("ROGUE", 60)[1].farm.id == "ulda-rogue", "a 112g claim doesn't top the list")
+    check(Z.rank({ low = 100, high = 100 }) == 40, "a claim nobody checked counts for less than half")
     check(#Z.rows("ALL", 60) == #Z.farms, "all of them")
     check(#Z.of(189, "Graveyard", "HUNTER") == 1 and #Z.of(189, "Library", "HUNTER") == 0, "by wing")
     check(Z.dated({ iid = 230, high = 50, day = 1123 }) and not Z.dated({ iid = 34, high = 50, day = 1123 }), "old figures for the tough ones are marked")
@@ -335,7 +340,7 @@ test("class farms: what players do, by class", function()
         local text = table.concat(GameTooltip.lines, "\n")
         check(text:find(r.farm.name, 1, true) and text:find("1. ", 1, true) and text:find("You need", 1, true), "tooltip for " .. r.farm.id)
     end
-    for _, key in ipairs({ "name", "class", "title", "gold", "per", "time", "by", "status" }) do
+    for _, key in ipairs({ "name", "class", "title", "most", "gold", "time", "by", "status" }) do
         ns.sortBy(key)
         check(ns.sorts(key) and #ns._ui.rows() == #Z.farms, "sorts by " .. key)
     end
@@ -1317,9 +1322,9 @@ test("gathering: nodes counted, shared, ranked, and skill checked", function()
     for _, row in ipairs(rows) do by[row.key] = row end
     check(by["1429:4:6"] and by["1429:4:6"].you and by["1429:4:6"].names[1] == "Peacebloom", "your herb spot ranked with what you made")
     check(by["1429:7:7"] and by["1429:7:7"].theory > 0 and not by["1429:7:7"].you, "a database spot nobody gathered has a should-make figure")
-    -- 12 nodes back every 5 minutes are 144 an hour, and close enough together to take them all.
+    -- 12 nodes back every 5 minutes are 144 an hour, 72 of them yours; how many you take is up to the ride.
     local fit = 3600 / G.nodeSeconds(12, G.cellYards(1429), ns.calc.speed())
-    check(fit > 100 and fit <= 144 and near(by["1429:7:7"].theory, 1.5 * 12 * fit, 1), ("about %d nodes an hour at 1.5 x 12c: %d"):format(fit, by["1429:7:7"].theory))
+    check(near(by["1429:7:7"].theory, 1.5 * 12 * math.min(fit, 144 * G.LEFT), 1), ("about %d nodes an hour at 1.5 x 12c: %d"):format(fit, by["1429:7:7"].theory))
     check(not by["1429:8:8"], "Liferoot needs 150 Herbalism: hidden")
     rows = G.spots(ns.db, ns.char, s, ns.price, { showUnsafe = true })
     for _, row in ipairs(rows) do by[row.key] = row end
@@ -1338,11 +1343,11 @@ test("gathering: nodes counted, shared, ranked, and skill checked", function()
     for _, row in ipairs(G.spots(ns.db, ns.char, s, ns.price, {})) do by[row.key] = row end
     check(by["1429:7:7"] and by["1429:7:7"].status == "risky", "another language: risky, not hidden")
     s.profs = { Herbalism = 60 }
-    -- Respawns cap it: 2 nodes taking 30 minutes each give at most 4 an hour.
+    -- Respawns cap it: 2 nodes taking 30 minutes each give at most 4 an hour, 2 of them yours.
     ns.data.nodes[3] = { 1429, 9, 9, 0.95, 0.95, { 1617, 2, 1800 } }
     rows = G.spots(ns.db, ns.char, s, ns.price, {})
     for _, row in ipairs(rows) do by[row.key] = row end
-    check(near(by["1429:9:9"].theory, 1.5 * 12 * 4, 0.5), "capped by respawn: " .. by["1429:9:9"].theory)
+    check(near(by["1429:9:9"].theory, 1.5 * 12 * 4 * G.LEFT, 0.5), "capped by respawn: " .. by["1429:9:9"].theory)
     ns.data = nil
 end)
 
@@ -1402,7 +1407,7 @@ test("loops: an hour is filled with the spot, then the best of the spots around 
     check(G.nodeSeconds(nil, 400, 7) == G.SECONDS_PER_NODE, "no node count: the usual guess")
     check(G.nodeSeconds(16, 400, 7) < G.nodeSeconds(4, 400, 7), "more nodes are closer together")
     check(G.nodeSeconds(4, 400, 14) < G.nodeSeconds(4, 400, 7), "riding is quicker")
-    check(near(G.nodeSeconds(4, 400, 7), G.GATHER + 0.7124 * 400 * 1.4 / 2 / 7, 0.01), "4 nodes in a 400 yard spot on foot")
+    check(near(G.nodeSeconds(16, 400, 14), G.GATHER + 0.7124 * 400 * 1.4 / 4 / 14 / G.LEFT, 0.01), "16 nodes in a 400 yard spot, riding, half of them taken")
     W.items[765] = { name = "Silverleaf", quality = 1, sell = 12 }
     ns.data = { objects = { [1617] = { "Silverleaf", "Herbalism", 1, { 765, 100 } }, [2041] = { "Liferoot", "Herbalism", 150, { 3357, 100 } } },
         items = { [3357] = { "Liferoot", 1, 25, 0 } },
@@ -1415,16 +1420,70 @@ test("loops: an hour is filled with the spot, then the best of the spots around 
     by = {}
     for _, row in ipairs(G.spots(ns.db, ns.char, s, ns.price, {})) do by[row.key] = row end
     local h = by["1429:4:4"]
-    check(h and h.loop and #h.loop == 3 and near(h.alone, 1.5 * 12 * 30, 1), "five herbs every 10 minutes are 30 an hour alone, so it's a loop: " .. tostring(h and h.alone))
-    check(near(h.theory, 1.5 * 12 * (30 + 24 + 18), 1), "the loop takes all three spots' herbs: " .. h.theory)
+    check(h and h.loop and #h.loop == 3 and near(h.alone, 1.5 * 12 * 30 * G.LEFT, 1), "five herbs every 10 minutes are 30 an hour alone, half of them yours, so it's a loop: " .. tostring(h and h.alone))
+    check(near(h.theory, 1.5 * 12 * (30 + 24 + 18) * G.LEFT, 1), "the loop takes all three spots' herbs: " .. h.theory)
     check(by["1429:5:4"].partOf == h.key and by["1429:6:4"].partOf == h.key, "two away still joins")
     check(by["1429:9:9"] and not by["1429:9:9"].loop and not by["1429:9:9"].partOf, "a spot on its own stays on its own")
     for _, u in ipairs(h.loop) do check(u.key ~= "1429:4:5", "herbs beyond your skill aren't taken in") end
     GameTooltip.lines = {}
     ns._ui.spotTooltip(UIParent, h)
     said = table.concat(GameTooltip.lines, " / ")
-    check(said:find("About 5 nodes are up here at a time", 1, true) and said:find("Loop: ", 1, true), "gathering tooltip gives the nodes and the loop: " .. said)
+    check(said:find("About 3 nodes are up here for you at a time", 1, true) and said:find("Loop: ", 1, true), "gathering tooltip gives the nodes and the loop: " .. said)
     ns.data = nil
+end)
+
+test("rare drops and shaky counts don't make a spot look rich", function()
+    local W, ns = fresh()
+    local R, G = ns.rank, ns.gather
+    local price = function(id) return ({ 100, 2500000, 2000, 500 })[id] end
+    -- A recipe worth 250g, once in 5 hours at 100 kills an hour: nearly all of it is luck.
+    local worth, chances, luck = R.steady({ 1, 0.002 }, 50 + 100 + 5000, 100, price)
+    check(worth < 350, "a 250g recipe every 5 hours isn't 50g an hour: " .. worth)
+    check(luck and luck.id == 2 and near(luck.hours, 5, 0.01), "and it's named as the luck")
+    check(chances[1] == 1 and chances[2] < 0.002, "steady drops keep their chance")
+    -- Steady drops aren't touched, and small greens still count.
+    check(near((R.steady({ 1, [3] = 0.1 }, 350, 100, price)), 350, 0.01), "a drop seen ten times an hour counts in full")
+    check(near((R.steady({ 1, [3] = 0.002 }, 154, 100, price)), 154, 0.01), "a small one counts in full, as there are many of them")
+    -- The same drop, counted 4 times or 400 times.
+    local few, _, sure = R.blend(nil, { 9, 4 }, 100)
+    check(few[2] == 4 and near(sure[9], 2, 0.01), "4 counted drops are likely at least 2")
+    _, _, sure = R.blend(nil, { 9, 4 }, 10000)
+    check(near(sure[9], 3.8, 0.01), "400 are as good as certain")
+    -- World drops are in players' counts already, so they're not added on top.
+    ns.data = { mobs = { [77] = { "Boar", 30, 30, 0, 1200, 0, 0, 120, { 1, 50 } }, [78] = { "New Boar", 30, 30, 0, 1200, nil, nil, 0, {}, { 1, 50 } },
+        [79] = { "New Bandit", 30, 30, 0, 1200 } }, spots = {} }
+    ns.drops = { mobs = { [77] = { 80, { 1, 50 }, 0 } } }
+    check(near(R.dataMob(77).world, 120 * 20 / 100, 0.01), "the table's world drops count for the table's share: " .. R.dataMob(77).world)
+    check((R.dataValue(R.dataMob(78), function() return 0 end, {})) == 0, "a beast Forever added carries no coin")
+    check((R.dataValue(R.dataMob(79), function() return 0 end, {})) == ns.calc.coinGuess(30), "a bandit does")
+    -- One Black Lotus an hour among 60 herbs is one node in 61.
+    W.items[765] = { name = "Silverleaf", quality = 1, sell = 12 }
+    W.items[13468] = { name = "Black Lotus", quality = 1, sell = 200000 }
+    ns.data = { objects = { [1617] = { "Silverleaf", "Herbalism", 1, { 765, 100 } }, [176589] = { "Black Lotus", "Herbalism", 300, { 13468, 100 } } },
+        items = {}, nodes = { { 1429, 4, 4, 0.45, 0.45, { 1617, 5, 300, 176589, 1, 3600 } } } }
+    local s = ns.stats()
+    s.profs = { Herbalism = 300 }
+    local row = G.spots(ns.db, ns.char, s, ns.price, {})[1]
+    check(row and row.luck and row.luck.id == 13468, "the Black Lotus is luck")
+    check(row.theory < 2 * 18 * 31, "and doesn't make the spot: " .. row.theory)
+end)
+
+test("the time between kills is the one you really take", function()
+    local W, ns = fresh()
+    local L, C = ns.learn, ns.calc
+    local s = { level = 30, class = "WARRIOR", mhAvg = 60, mhSpeed = 2, hp = 100000, armor = 5000 }
+    local mobs = { [1] = { max = 30, hp = {} } }
+    local char = { kills = { a = { npc = 1, plvl = 30, kills = 50, combat = 1000, farm = 1900 } } }
+    check(L.between(s, char, mobs) == nil, "50 kills aren't enough to say")
+    char.kills.b = { npc = 1, plvl = 28, kills = 50, combat = 1000, farm = 2100 }
+    char.kills.c = { npc = 1, plvl = 10, kills = 500, combat = 1000, farm = 90000 }
+    check(near(L.between(s, char, mobs), 20, 0.01), "2000 seconds between 100 fights, long ago not counted")
+    ns.char.kills = char.kills
+    ns.db.mobs = mobs
+    ns.db.settings.overhead = C.OVERHEAD
+    check(near(L.overhead(s), 20, 0.01), "used when you've set nothing")
+    ns.db.settings.overhead = 25
+    check(L.overhead(s) == 25, "your own setting wins")
 end)
 
 test("you ride as fast as you've been seen riding", function()
@@ -1657,12 +1716,12 @@ test("game database: loot tables, mob density and respawns make spots", function
     end
     check(sparse and sparse.status == "no" and sparse.why:find("only 2 mobs spawn here", 1, true), "and says why: " .. tostring(sparse and sparse.why))
     check(dense and dense.spawns == 16 and dense.cap == 16 * 12, "16 boars back every 5 minutes: at most 192 kills an hour")
-    check(near(dense.walk, 12 * math.sqrt(8 / 16), 0.01), "lots of mobs: less walking " .. tostring(dense and dense.walk))
+    check(near(dense.walk, 15, 0.01), "lots of mobs: the usual time between kills " .. tostring(dense and dense.walk))
     check(near(dense.mobs[1].perKill, 75, 0.01), "a kill is worth half a Silk Cloth: " .. tostring(dense and dense.mobs[1].perKill))
     check(near(dense.theory, dense.kph * 75, 1) and not dense.capped, "should make = kills an hour x loot table value")
     check(dense.main[1] and dense.main[1].id == 4306 and near(dense.main[1].per, 0.5), "main drop from the loot table")
     check(near(dense.x, 0.25) and near(dense.y, 0.25), "routed to where they spawn")
-    check(sparse and near(sparse.walk, 24, 0.01), "two mobs: twice the walking " .. tostring(sparse and sparse.walk))
+    check(sparse and near(sparse.walk, 30, 0.01), "two mobs: twice the walking " .. tostring(sparse and sparse.walk))
     check(sparse.capped and near(sparse.kph, 24) and near(sparse.theory, 24 * (200 + 75), 1),
         "two ogres back every 5 minutes cap you at 24 kills: " .. tostring(sparse.theory))
     check(not by["1429:7:7"], "elites hidden")

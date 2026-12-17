@@ -12,8 +12,10 @@ local C = ns.calc
 local G = {}
 ns.gather = G
 
-G.SECONDS_PER_NODE = 40  -- riding to the next node and gathering it, where the node count isn't known
-G.GATHER = 10            -- seconds at a node: gathering it, looting, and getting going again
+G.SECONDS_PER_NODE = 60  -- riding to the next node and gathering it, where the node count isn't known
+G.GATHER = 20            -- seconds at a node: getting off, gathering, looting, mounting, and the odd mob in the way
+G.LEFT = 0.5             -- how much of what grows other players leave you: herbs and ore are everyone's
+G.DATA_NODES = 20        -- how many gathered nodes the database's loot counts as
 G.REACH = 2              -- how many spots away a gathering loop takes in
 G.SLACK = 1              -- nodes of spots next to each other run together
 
@@ -25,13 +27,16 @@ end
 
 -- nodeSeconds is how long a node takes, travel included, when count of them are up in a spot
 -- side yards wide: nodes scattered over it are about 0.71 x side / sqrt(count) apart along the
--- shortest way round them all.
+-- shortest way round them all. You ride to the ones other players took as well.
 function G.nodeSeconds(count, side, speed)
     if not count or count <= 0 then return G.SECONDS_PER_NODE end
-    local t = G.GATHER + 0.7124 * side * C.TERRAIN / math.sqrt(count) / speed
-    return math.max(12, math.min(120, t))
+    local t = G.GATHER + 0.7124 * side * C.TERRAIN / math.sqrt(count) / speed / G.LEFT
+    return math.max(12, math.min(180, t))
 end
 G.PER_LOOT = 1.5         -- a herb or ore drop is 1-2 (sometimes more) of the item
+G.ONE = { [13468] = true } -- Black Lotus: always one
+-- perLoot is how many of an item a node that has it gives: the odd gem comes alone.
+function G.perLoot(id, chance) return (chance < 50 or G.ONE[id]) and 1 or G.PER_LOOT end
 
 function ns.objectOf(guid)
     guid = ns.known(guid)
@@ -224,19 +229,30 @@ function G.spots(db, char, me, price, opts)
     local speed = opts.speed or C.speed()
     for _, s in pairs(spots) do
         -- What a node there is worth: from what was gathered, else from the database's loot.
-        local perNode, items = {}, {}
-        if s.nodes >= 5 then
-            for id, q in pairs(s.items) do perNode[id] = q / s.nodes end
-        else
-            local total = 0
-            for obj in pairs(s.objs) do total = total + 1 end
-            for obj in pairs(s.objs) do
-                local o = data and data.objects and data.objects[obj]
-                local loot = o and o[4] or {}
-                for i = 1, #loot, 2 do
-                    perNode[loot[i]] = (perNode[loot[i]] or 0) + loot[i + 1] / 100 * G.PER_LOOT / total
-                end
+        -- Each kind of node counts by how many of it come up in an hour: a Black Lotus now and
+        -- then among a hundred Icecaps is one node in a hundred, not one in two.
+        local perNode, weights, total = {}, {}, 0
+        if s.spawns then
+            for _, sp in ipairs(s.spawns) do
+                weights[sp.obj] = (weights[sp.obj] or 0) + sp.count / math.max(60, sp.respawn)
             end
+        else
+            for obj, n in pairs(s.objs) do weights[obj] = math.max(n, 1) end
+        end
+        for _, w in pairs(weights) do total = total + w end
+        local known = false
+        for obj, w in pairs(weights) do
+            local o = data and data.objects and data.objects[obj]
+            local loot = o and o[4] or {}
+            for i = 1, #loot, 2 do
+                known = true
+                perNode[loot[i]] = (perNode[loot[i]] or 0) + loot[i + 1] / 100 * G.perLoot(loot[i], loot[i + 1]) * w / total
+            end
+        end
+        if s.nodes > 0 then -- what was really gathered there takes over as nodes add up
+            local w = known and G.DATA_NODES or 0
+            for id, per in pairs(perNode) do perNode[id] = per * w / (w + s.nodes) end
+            for id, q in pairs(s.items) do perNode[id] = (perNode[id] or 0) + q / (w + s.nodes) end
         end
         local value = 0
         for id, per in pairs(perNode) do value = value + per * price(id) end
@@ -248,12 +264,14 @@ function G.spots(db, char, me, price, opts)
         if s.spawns then
             cap = 0
             for _, sp in ipairs(s.spawns) do
-                cap, up = cap + sp.count * 3600 / math.max(60, sp.respawn), up + sp.count
+                cap, up = cap + G.LEFT * sp.count * 3600 / math.max(60, sp.respawn), up + G.LEFT * sp.count
             end
-            secs = G.nodeSeconds(up, opts.side or G.cellYards(s.map), speed)
+            secs = G.nodeSeconds(up / G.LEFT, opts.side or G.cellYards(s.map), speed)
         end
         local perHour = 3600 / secs
         if cap then perHour = math.min(perHour, cap) end
+        local steady
+        value, steady, row.luck = ns.rank.steady(perNode, value, perHour, price)
         row.theory = value * perHour
         row.up, row.cap, row.secs, row.perHour = s.spawns and up or nil, cap, secs, perHour
         row.cell = { key = s.key, time = cap and cap * secs or 3600, gold = (cap or perHour) * value }
@@ -290,7 +308,7 @@ function G.spots(db, char, me, price, opts)
             if o and o[2] then row.needs[o[2]] = math.max(row.needs[o[2]] or 0, o[3] or 0) end
         end
         row.names, row.title = names, names[1]
-        row.main = ns.rank.mainDrops(perNode, price, ns.prices.trend)
+        row.main = ns.rank.mainDrops(steady, price, ns.prices.trend)
         row.playersTime = playersTime
         made[#made + 1], byKey[s.key] = row, row
     end

@@ -48,7 +48,7 @@ end
 -- The game database --------------------------------------------------------------------------
 
 R.DATA_KILLS = 20      -- how many looted kills the loot table counts as, until real loot outweighs it
-R.TYPICAL_SPAWNS = 8   -- spawns in a spot (a 10th of the map each way) the walking time setting is for
+R.TYPICAL_SPAWNS = 8   -- spawns in a spot (a 10th of the map each way) from which it takes no extra walking
 R.MIN_RESPAWN = 60
 R.REACH = 1            -- a mob loop takes in the spots right next to it
 R.SLACK = 0.5          -- mobs of two spots this much of a spot's width apart run together
@@ -64,19 +64,23 @@ local RANK_CLS = { [0] = "normal", [1] = "elite", [2] = "rareelite", [3] = "worl
 -- DATA_KILLS kills and the counts as the kills they are, so a mob counted often goes by what
 -- drops on Forever. A mob with no table (one Forever added) goes by the counts alone. extra lists
 -- the drops Forever added that have no chance in the table; the ones that were counted get one
--- and leave it. Returns the loot and what's left of extra.
+-- and leave it. Returns the loot, what's left of extra, and each item's chance at the least it's
+-- likely to be: 4 drops counted may well be luck, so they count as 2 there, and 100 as 90.
 function R.blend(base, counted, kills, extra)
     local w = (base and #base > 0) and R.DATA_KILLS or 0
-    local sum, order = {}, {}
-    local function add(list, weight)
+    local sum, order, sure = {}, {}, {}
+    local function add(list, weight, counts)
         for i = 1, #(list or {}), 2 do
             local id = list[i]
             if not sum[id] then sum[id] = 0 order[#order + 1] = id end
-            sum[id] = sum[id] + (list[i + 1] or 0) * weight
+            local s = (list[i + 1] or 0) * weight
+            sum[id] = sum[id] + s
+            -- s is in hundredths of a drop.
+            sure[id] = (sure[id] or 0) + (counts and math.max(0, s - 10 * math.sqrt(s)) or s)
         end
     end
     add(base, w)
-    add(counted, kills)
+    add(counted, kills, true)
     local loot = {}
     local keep = {}
     for _, id in ipairs(order) do
@@ -89,7 +93,8 @@ function R.blend(base, counted, kills, extra)
     for _, id in ipairs(extra or {}) do
         if not sum[id] then left = left or {} left[#left + 1] = id end
     end
-    return loot, left
+    for id, s in pairs(sure) do sure[id] = s / (w + kills) end
+    return loot, left, sure
 end
 
 local mobCache, insideCache, cacheFor, dropsFor = {}, {}, nil, nil
@@ -108,6 +113,7 @@ function R.dataMob(npc, inside)
     if m then return m end
     m = { name = d.name or d[1], min = d.min or d[2], max = d.max or d[3], rank = d.rank or d[4] or 0,
         health = d.health or d[5], minCoin = d.minCoin or d[6], maxCoin = d.maxCoin or d[7],
+        coinless = d.minCoin == nil and d[6] == nil and (d.skinning or d[10]) and true or nil,
         world = d.worldDropValue or d[8] or 0, loot = d.loot or d[9] or {}, skin = d.skinning or d[10],
         extra = d.extraDrops or d[11], dps = d[12], hp = {} }
     m.min, m.max = m.min or m.max, m.max or m.min
@@ -119,12 +125,19 @@ function R.dataMob(npc, inside)
     if f then
         if (f[1] or 0) > 0 then
             m.counted = f[1]
-            m.loot, m.extra = R.blend(m.loot, f[2], f[1], m.extra)
+            local table = #m.loot > 0 and R.DATA_KILLS or 0
+            local all, sure = m.loot, nil
+            m.loot, m.extra, sure = R.blend(all, f[2], f[1], m.extra)
+            m.sure = {}
+            for i = 1, #m.loot, 2 do m.sure[m.loot[i]] = sure[m.loot[i]] / m.loot[i + 1] end
+            -- Odd world drops are in the counts too, so the table's own figure for them only
+            -- counts for the table's share, or they'd be in there twice.
+            m.world = m.world * table / (table + f[1])
         end
         if (f[3] or 0) > 0 then
             m.skinCounted = f[3]
             m.skin = R.blend(m.skin, f[4], f[3])
-            if #m.skin == 0 then m.skin = nil end
+            if #m.skin == 0 then m.skin = nil elseif m.new then m.coinless = true end
         end
     end
     cache[npc] = m
@@ -157,7 +170,7 @@ R.skins = skins
 -- item's chance) and the odd world drop, plus its skins when you have the Skinning for it; at
 -- your prices.
 -- Also returns each item's chance a kill. A mob with no coin figure (one WoW: Forever added)
--- gets the usual coin for its level. Drops Forever added (m.extra) that nobody has counted yet
+-- gets the usual coin for its level, or none when it can be skinned, as beasts carry none. Drops Forever added (m.extra) that nobody has counted yet
 -- have no known chance, so they count for nothing until players loot them.
 function R.dataValue(m, price, me)
     local items = {}
@@ -169,7 +182,7 @@ function R.dataValue(m, price, me)
     end
     add(m.loot, 1)
     if m.skin and skins(me, m) then add(m.skin, 1) end
-    local v = m.minCoin and ((m.minCoin + (m.maxCoin or m.minCoin)) / 2) or C.coinGuess(m.max)
+    local v = m.minCoin and ((m.minCoin + (m.maxCoin or m.minCoin)) / 2) or (m.coinless and 0 or C.coinGuess(m.max))
     v = v + (m.world or 0)
     for id, per in pairs(items) do v = v + per * price(id) end
     return v, items
@@ -188,10 +201,45 @@ local function mobInfo(db, npc)
     end }), dm
 end
 
--- walkFactor: the fewer mobs spawn in a spot, the further you walk between kills.
+-- steady splits what a kill (or node) gives into what an hour really shows and what's luck.
+-- One recipe worth 250g that drops once in three hours isn't 80g an hour: most hours see none.
+-- So a drop you'd see less than once an hour counts for less the rarer it is, and a drop that was
+-- only counted a few times counts by the least it's likely to be (sure, see blend). Each still
+-- adds up to 3% of what the rest makes, as the many small ones (greens) do add up, and none
+-- counts for more than all the rest together.
+-- items is each drop's chance, value what a kill is worth in all, rate the kills an hour.
+-- It returns the steady value, the steady chances, and the best of the luck, { id, hours } (how
+-- many hours it takes to see one).
+R.SEEN, R.SMALL, R.SURE = 1, 0.03, 0.75
+function R.steady(items, value, rate, price, sure)
+    local base, doubt, out, luck = value, {}, {}, nil
+    for id, per in pairs(items) do
+        out[id] = per
+        local s = per > 0 and sure and sure[id] and sure[id] / per or 1
+        if per > 0 and (per * rate < R.SEEN or s < R.SURE) then
+            local v = per * price(id)
+            if v > 0 then doubt[id], base = { v, s }, base - v end
+        end
+    end
+    base = math.max(0, base)
+    local total = base
+    for id, d in pairs(doubt) do
+        local v, s = d[1], d[2]
+        local often = items[id] * s * rate
+        local keep = math.max(math.min(v * s * math.min(1, often / R.SEEN), base), math.min(v, base * R.SMALL))
+        total, out[id] = total + keep, items[id] * keep / v
+        if v - keep > base * R.SMALL and (not luck or v - keep > luck.left) then
+            luck = { id = id, hours = 1 / (items[id] * rate), left = v - keep }
+        end
+    end
+    return math.min(total, value), out, luck
+end
+
+-- walkFactor: the fewer mobs spawn in a spot, the further you walk between kills. Where there
+-- are plenty it's no quicker: looting and picking the next one take what they take.
 function R.walkFactor(spawns)
     if not spawns or spawns <= 0 then return 1 end
-    return math.max(0.5, math.min(2.5, math.sqrt(R.TYPICAL_SPAWNS / spawns)))
+    return math.max(1, math.min(2.5, math.sqrt(R.TYPICAL_SPAWNS / spawns)))
 end
 
 R.BUSY_HOURS = 3
@@ -339,7 +387,7 @@ function R.spots(db, char, me, price, opts)
     local rows, listed = {}, {}
     local made, byKey = {}, {} -- every spot worked out, before loops and before any are left out
     for _, s in pairs(spots) do
-        local mobs, totalW, items = {}, 0, {}
+        local mobs, totalW, items, sure = {}, 0, {}, {}
         -- How many mobs spawn there sets how far you walk between kills.
         local spawned = 0
         for _, sp in pairs(s.spawns or {}) do spawned = spawned + sp.count end
@@ -392,6 +440,7 @@ function R.spots(db, char, me, price, opts)
                 for id, q in pairs(per) do
                     per[id] = q / outOf
                     items[id] = (items[id] or 0) + w * per[id]
+                    sure[id] = (sure[id] or 0) + w * per[id] * (dm and dm.sure and dm.sure[id] or 1)
                 end
                 mobs[#mobs + 1] = { npc = npc, info = info, name = info.name or ("mob " .. npc), th = th, perKill = valuePerKill,
                     w = w, items = per, status = status, why = why, yourTTK = m.ownKills > 0 and m.ownCombat / m.ownKills or nil,
@@ -426,15 +475,16 @@ function R.spots(db, char, me, price, opts)
             table.sort(mobs, function(a, b) return a.w > b.w end)
             local busy = 0
             for _ in pairs(s.busy or {}) do busy = busy + 1 end
-            for id, q in pairs(items) do items[id] = q / totalW end
-            local main, over = R.mainDrops(items, price, trend)
+            for id, q in pairs(items) do items[id], sure[id] = q / totalW, sure[id] / totalW end
             local cycle = secs / totalW
             local kph = 3600 / cycle
             local capped = cap and kph > cap
             if capped then kph = cap end
-            local perKill = value / totalW * R.busyFactor(busy)
+            local worth, steady, luck = R.steady(items, value / totalW, kph, price, sure)
+            local main, over = R.mainDrops(steady, price, trend)
+            local perKill = worth * R.busyFactor(busy)
             local row = { key = s.key, map = s.map, cx = s.cx, cy = s.cy, mobs = mobs, status = status, why = why, safety = safety,
-                theory = kph * perKill, busy = busy, main = main, over = over, items = items,
+                theory = kph * perKill, busy = busy, main = main, over = over, items = items, luck = luck,
                 -- For loops: the seconds of an hour it takes to kill all that spawns here in
                 -- that hour, and what that makes. A spot nobody has counted fills the hour.
                 cell = { key = s.key, time = cap and cap * cycle or 3600, gold = (cap or kph) * perKill },
@@ -478,9 +528,10 @@ function R.spots(db, char, me, price, opts)
             -- A skinning farm is no farm without Skinning (when the game said what you know).
             if g.needs and me.profs and not me.profs[g.needs] and status ~= "no" then status, why = "no", "needs " .. g.needs end
             local map, cx, cy = key:match("^(%d+):(%d+):(%d+)$")
-            local main, over = R.mainDrops(g.drops or {}, price, trend)
+            local worth, steady, luck = R.steady(g.drops or {}, perKill, th.kph, price)
+            local main, over = R.mainDrops(steady, price, trend)
             local row = { key = key, map = tonumber(map), cx = tonumber(cx), cy = tonumber(cy), status = status, why = why,
-                theory = th.gph, guide = g, guideOnly = true, playersN = 0, playersTime = 0, busy = 0, main = main, over = over,
+                theory = th.kph * worth, luck = luck, guide = g, guideOnly = true, playersN = 0, playersTime = 0, busy = 0, main = main, over = over,
                 mobs = { { npc = 0, info = info, name = g.mobs, th = th, perKill = perKill, w = 1, status = status, why = why,
                     drops = 0, ownKills = 0 } } }
             row.expected = C.estimate(row.theory)
@@ -555,7 +606,7 @@ function R.soloFarm(d, me, price, trend)
     local row = { key = iid .. ":" .. wing, iid = iid, name = wing ~= "" and (name .. ": " .. wing) or name, wing = wing,
         enter = enter, farm = true, mobs = {}, runs = 0, playersN = 0, solo = 0 }
     local total, able, risky, value, secs = 0, 0, 0, 0, R.RUN_RESET
-    local items, cant, warn = {}, {}, {}
+    local items, sure, cant, warn = {}, {}, {}, {}
     for i = 1, #list, 3 do
         local npc, n, pull = list[i], list[i + 1], list[i + 2]
         local dm = R.dataMob(npc, true)
@@ -570,7 +621,10 @@ function R.soloFarm(d, me, price, trend)
             else
                 able, value, secs = able + n, value + n * v, secs + n * each
                 if status == "risky" then risky = risky + n warn[why] = (warn[why] or 0) + n end
-                for id, q in pairs(per) do items[id] = (items[id] or 0) + n * q end
+                for id, q in pairs(per) do
+                    items[id] = (items[id] or 0) + n * q
+                    sure[id] = (sure[id] or 0) + n * q * (dm.sure and dm.sure[id] or 1)
+                end
             end
             row.mobs[#row.mobs + 1] = { npc = npc, name = dm.name, info = dm, count = n, pull = pull, status = status, why = why,
                 perKill = v, share = share, ttk = ttk }
@@ -599,9 +653,11 @@ function R.soloFarm(d, me, price, trend)
         row.status, row.why = "risky", most(warn)
     end
     if able > 0 then
-        row.perRun, row.minutes = value, secs / 60
         row.capped = 3600 / secs > R.RUNS_PER_HOUR or nil
-        row.theory = value * math.min(3600 / secs, R.RUNS_PER_HOUR)
+        local runs = math.min(3600 / secs, R.RUNS_PER_HOUR)
+        value, items, row.luck = R.steady(items, value, runs, price, sure)
+        row.perRun, row.minutes = value, secs / 60
+        row.theory = value * runs
         row.expected = row.theory
         row.main = R.mainDrops(items, price, trend)
     end

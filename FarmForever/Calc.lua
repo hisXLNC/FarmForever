@@ -32,7 +32,7 @@ local HP_TIMES = { normal = 1, rare = 1.5, elite = 3, rareelite = 4.5 }
 local DPS_TIMES = { normal = 1, rare = 1.3, elite = 2, rareelite = 2.5 }
 local CASTERS = { MAGE = true, PRIEST = true, WARLOCK = true, DRUID = true, SHAMAN = true, PALADIN = true }
 
-C.OVERHEAD = 12      -- seconds per kill spent looting and walking to the next mob
+C.OVERHEAD = 15      -- seconds per kill spent looting and walking to the next mob, as measured over 1,600 kills
 C.MAX_TTK = 60       -- slower than this isn't farming
 C.PRIOR_KILLS = 5    -- how much the coin guess counts until real loot is known
 
@@ -72,8 +72,9 @@ end
 
 function C.mobDPS(level, cls) return interp(MOB_DPS, level) * (DPS_TIMES[cls or "normal"] or 1) end
 
--- coinGuess is the coin an ordinary mob of a level drops on average, in copper.
-function C.coinGuess(level) return math.floor(0.15 * level * level + 2 * level) end
+-- coinGuess is the coin an ordinary mob of a level drops on average, in copper: about what the
+-- game database's mobs of each level give, and what Forever's own mobs were seen to.
+function C.coinGuess(level) return math.floor(0.115 * level * level + 0.5) end
 
 -- theoryDPS is the damage per second a character with these stats should deal while farming,
 -- and how (melee, ranged or spells). Stats are read from the character sheet out of combat.

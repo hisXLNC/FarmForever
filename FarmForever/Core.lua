@@ -95,7 +95,7 @@ end
 function ns.initDB()
     FarmForeverDB = defaults(type(FarmForeverDB) == "table" and FarmForeverDB or {}, {
         schema = 1, mobs = {}, crowd = {}, chars = {},
-        settings = { share = true, vendorOnly = false, overhead = 12, showUnsafe = false, tab = "spots",
+        settings = { share = true, vendorOnly = false, overhead = ns.calc.OVERHEAD, showUnsafe = false, tab = "spots",
             autoScan = true, overlay = true, overlayLocked = false, overlayScale = 1, overlayAlpha = 0.55,
             overlayOpacity = 1, overlayClickThrough = false, overlayCompact = false, goalGold = 0,
             priceStaleDays = 3, thinWarn = true, bagWarn = true, recap = false, safeOnly = false, zoneOnly = false,
@@ -105,6 +105,12 @@ function ns.initDB()
             font = "default", textSize = 1, gatherOthers = false },
     })
     ns.db = FarmForeverDB
+    -- The time between kills used to start at 12 seconds, which was too quick. A time you set
+    -- yourself is kept.
+    if not ns.db.overheadMeasured then
+        if ns.db.settings.overhead == 12 then ns.db.settings.overhead = ns.calc.OVERHEAD end
+        ns.db.overheadMeasured = true
+    end
     local name, realm = ns.call(UnitFullName, "player")
     ns.myName = name or ns.call(UnitName, "player") or "?"
     ns.me = ns.myName .. "-" .. (realm or ns.call(GetNormalizedRealmName) or ns.call(GetRealmName) or "?")

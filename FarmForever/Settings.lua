@@ -279,7 +279,7 @@ local function build()
     y = y - 14
     y = checkbox(f, y, "Show places I can't farm", "Lists the spots that are too dangerous or too slow for you too, marked in red.",
         "showUnsafe", function(on) ns.db.settings.showUnsafe = on ns.refresh() end)
-    y = slider(f, y, "Time per kill for looting and walking", "Added to every kill when working out what you should make. Raise it for spread-out mobs.",
+    y = slider(f, y, "Time per kill for looting and walking", "Added to every kill when working out what you should make. At 15 s, the time you really take is used instead, once you've made 100 kills.",
         "overhead", 0, 60, 1, function(v) return v .. " s" end)
     y = heading(f, "Hidden spots", y - 4)
     local hiddenNote = note(f, "", 24, y)

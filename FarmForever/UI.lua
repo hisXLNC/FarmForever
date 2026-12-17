@@ -188,8 +188,8 @@ local CHEESE_COLS = {
     { key = "name", title = "Dungeon", w = 180 },
     { key = "class", title = "Class", w = 80, tip = "The class it takes. Pick another above the list." },
     { key = "title", title = "How", w = 250, tip = "The trick, in a few words. Hover the row for the steps; click it for the link to the player's own guide." },
-    { key = "gold", title = "They say", w = 90, tip = "What the players who do it say they make an hour, at their prices and in their gear. It isn't worked out for you. '-' means nobody says." },
-    { key = "per", title = "Per run", w = 80, tip = "What they say one run makes." },
+    { key = "most", title = "Expect", w = 80, tip = "What most players should make an hour: Forever Stacks' estimate, from the drop chances, mid-December prices and how fast players really do it. It isn't worked out for you. '-' means nobody has checked it." },
+    { key = "gold", title = "Best claimed", w = 110, tip = "The most the guide's own player says it makes: a good hour, usually near the best gear and with world buffs. Don't count on it." },
     { key = "time", title = "Run time", w = 70, tip = "How long they say one run takes. The game lets you into 5 new dungeons an hour, so runs under 12 minutes gain nothing." },
     { key = "by", title = "From", w = 170, tip = "Whose guide it's from, and when they posted it. Older ones may have changed since." },
     { key = "status", title = "Your level", w = 100, tip = "Whether you have the level it's done from. Most also need gear or a spec: hover the row." },
@@ -315,6 +315,13 @@ local function topDrops(npc, n)
     return list, kills
 end
 
+-- luckText names the best rare drop that's mostly left out of the gold an hour.
+local function luckText(luck)
+    local h = luck.hours
+    return ("With luck: %s (%s), about 1 in %s hours. Mostly left out of the gold an hour, as most hours see none."):format(
+        ns.itemName(luck.id), C.money(ns.price(luck.id)), h < 10 and ("%.0f"):format(math.max(2, h)) or math.floor(h / 5 + 0.5) * 5)
+end
+
 local function spotTooltip(owner, row)
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
     GameTooltip:AddLine(place(row))
@@ -354,6 +361,9 @@ local function spotTooltip(owner, row)
         end
         GameTooltip:AddLine("Price changes are against the week before, from your auction house scans.", 0.6, 0.6, 0.6, true)
     end
+    if row.luck then
+        GameTooltip:AddLine(luckText(row.luck), 0.6, 0.8, 0.6, true)
+    end
     if row.over then
         GameTooltip:AddLine(("Over-farmed: %s is %s on the auction house this week, so it's worth less here than it was."):format(
             ns.itemName(row.over.id), (row.over.dp and row.over.dp <= -0.15) and ("down " .. math.floor(-row.over.dp * 100 + 0.5) .. "%")
@@ -373,7 +383,7 @@ local function spotTooltip(owner, row)
             row.capped and " (you'd kill them faster than they come back)" or ""), 0.8, 0.8, 0.8, true)
     end
     if row.gather and row.up and row.up > 0 then
-        GameTooltip:AddLine(("About %d node%s up here at a time, about %ds each with the way between them, and they come back fast enough for %d an hour."):format(
+        GameTooltip:AddLine(("About %d node%s up here for you at a time (other players get to half), about %ds each with the way between them, and they come back fast enough for %d an hour."):format(
             row.up + 0.5, row.up < 1.5 and " is" or "s are", row.secs + 0.5, row.cap + 0.5), 0.8, 0.8, 0.8, true)
     end
     if row.loop then
@@ -502,6 +512,7 @@ local function dungeonTooltip(owner, row)
                 GameTooltip:AddDoubleLine(("  %.1fx %s"):format(d.per, ns.itemName(d.id)), C.money(d.value), 1, 1, 1, 0.8, 0.8, 0.8)
             end
         end
+        if row.luck then GameTooltip:AddLine(luckText(row.luck), 0.6, 0.8, 0.6, true) end
     end
     if row.runs > 0 then GameTooltip:AddLine(("You: %d runs at about your level, %s."):format(row.runs, gph(row.you)), 1, 1, 1) end
     if row.playersN > 0 then
@@ -738,7 +749,7 @@ local SORTS = {
     cheese = {
         name = function(row) return ns.cheese.place(row.farm) end, class = function(row) return row.farm.class end,
         title = function(row) return row.farm.title end, gold = function(row) return ns.cheese.mid(row.farm) end,
-        per = function(row) return row.farm.per and row.farm.per[2] end, time = function(row) return row.farm.run end,
+        most = function(row) return row.farm.most end, time = function(row) return row.farm.run end,
         by = function(row) return row.farm.day end, status = function(row) return row.farm.level end,
     },
     history = {
@@ -871,7 +882,7 @@ local function setRow(r, row)
     elseif tab() == "cheese" then
         local f, none = row.farm, "|cff777777-|r"
         texts = { ns.cheese.place(f), ns.cheese.className(f.class), f.title,
-            f.high and ("|cffffd100" .. ns.cheese.goldText(f) .. "|r") or none, ns.cheese.runText(f) or none, f.run and (f.run .. " min") or none,
+            f.most and ("|cffffd100" .. ns.cheese.mostText(f) .. "|r") or none, f.high and ("|cff999999" .. ns.cheese.goldText(f) .. "|r") or none, f.run and (f.run .. " min") or none,
             f.by .. " |cff888888" .. ns.cheese.dayText(f.day) .. "|r", COLOR[row.status] .. row.why .. "|r" }
     elseif tab() == "dungeons" then
         local low, high = row.minLevel or row.ranLow, row.maxLevel or row.ranHigh
@@ -1040,14 +1051,14 @@ local function cardList()
         for _, row in ipairs(ranked) do
             if row.status == "ok" then
                 now = now + 1
-                if not best and row.farm.high then best = row.farm end
+                if row.farm.most and (not best or row.farm.most > best.most) then best = row.farm end
             elseif not (row.why or ""):find("only", 1, true) and (not later or row.farm.level < later.level) then
                 later = row.farm
             end
         end
         return {
             { "You have the level for", ("%d of %d"):format(now, #ranked) },
-            { "Most they say, at your level", best and (ns.cheese.place(best) .. " · " .. GOLD .. ns.cheese.goldText(best) .. "|r") or DIMC .. "-|r" },
+            { "Best at your level", best and (ns.cheese.place(best) .. " · " .. GOLD .. "about " .. ns.cheese.mostText(best) .. "|r") or DIMC .. "-|r" },
             { "Opens next", later and (ns.cheese.place(later) .. DIMC .. " · from level " .. later.level .. "|r") or DIMC .. "-|r" },
         }
     elseif t == "dungeons" then
@@ -1209,7 +1220,7 @@ finish = function()
         if tab() == "dungeons" then footer = ("%d dungeons, " .. (by and "by the column you clicked" or "best first") .. ". Alone, except where marked group. Hover a row for what's inside and what you can't kill."):format(#data) end
     end
     if tab() == "cheese" then
-        footer = "From players' own guides, read on " .. ns.cheese.CHECKED .. ": the gold is what they say they made, not worked out for you, and a hotfix can end any of them. Hover a row for the steps, click it for the link."
+        footer = "From players' own guides, read on " .. ns.cheese.CHECKED .. ": Expect is an estimate for most players, Best claimed is a good hour in top gear. Neither is worked out for you, and a hotfix can end any of them. Hover a row for the steps, click it for the link."
     end
     if viewLevel and (tab() == "spots" or tab() == "dungeons") then
         footer = IMAGINED .. ("IMAGINED at level %d: blue figures are for you geared as well for that level as you are now, not your character as it is. Mine goes back to you.|r  "):format(viewLevel) .. footer
@@ -1224,7 +1235,7 @@ function ns.refresh()
     local gathering = tab() == "gather"
     if levelBox and not levelBox:HasFocus() then levelBox:SetText(tostring(gathering and (viewSkill or ownSkill()) or s.level or "")) end
     if mineButton then mineButton:SetShown(((gathering and viewSkill) or (not gathering and s.imagined)) and true or false) end
-    local opts = { overhead = ns.db.settings.overhead, showUnsafe = ns.db.settings.showUnsafe }
+    local opts = { overhead = ns.learn.overhead(ns.stats()), showUnsafe = ns.db.settings.showUnsafe }
     if tab() == "dungeons" then
         raw = ns.rank.dungeons(ns.db, ns.char, s, ns.price, opts)
     elseif tab() == "cheese" then
@@ -1289,7 +1300,7 @@ ns.routeTo = pin
 
 -- goBest routes you to the best place you can farm now.
 function ns.goBest()
-    local rows = ns.rank.spots(ns.db, ns.char, ns.readStats(), ns.price, { overhead = ns.db.settings.overhead })
+    local rows = ns.rank.spots(ns.db, ns.char, ns.readStats(), ns.price, { overhead = ns.learn.overhead(ns.stats()) })
     if not rows[1] then
         ns.print("no farm spots for your level yet. Ride around and they'll turn up.")
         return
@@ -1803,7 +1814,7 @@ local lastSuggested = 0
 function ns.suggest()
     if not ns.db.settings.suggest or time() - lastSuggested < 600 then return end
     local s = ns.readStats()
-    local rows = ns.rank.spots(ns.db, ns.char, s, ns.price, { overhead = ns.db.settings.overhead })
+    local rows = ns.rank.spots(ns.db, ns.char, s, ns.price, { overhead = ns.learn.overhead(ns.stats()) })
     local best = rows[1]
     if not best then return end
     local session = ns.char.session or ns.char.lastSession
@@ -1827,7 +1838,7 @@ function ns.announceFound(rows)
     if not st.announce then return end
     local now = time()
     if now - (ns.db.announcedAt or 0) < 3600 then return end
-    rows = rows or ns.rank.spots(ns.db, ns.char, ns.readStats(), ns.price, { overhead = st.overhead })
+    rows = rows or ns.rank.spots(ns.db, ns.char, ns.readStats(), ns.price, { overhead = ns.learn.overhead(ns.stats()) })
     local best = 0
     for _, r in ipairs(rows) do
         if not r.found and r.status == "ok" and r.worth then best = math.max(best, r.worth) end

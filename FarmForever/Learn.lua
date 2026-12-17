@@ -74,6 +74,32 @@ function L.speedFactor(s)
     return 1, nil
 end
 
+-- between is how long you really take between fights, a kill: looting, walking, and whatever
+-- else you stop for. It's from your kills within 5 levels of you, once there are enough, less the
+-- rest the formula already allows for. Also returns how many kills it's from.
+L.PACE_ENOUGH = 100
+function L.between(s, char, mobs)
+    char, mobs = char or ns.char, mobs or ns.db.mobs
+    local secs, kills = 0, 0
+    for _, r in pairs(char.kills or {}) do
+        if r.farm > r.combat and r.kills > 0 and math.abs(r.plvl - (s.level or 0)) <= 5 then
+            local info = mobs[r.npc]
+            local rest = info and info.max and info.max > 0 and C.theory(s, info, info.max, 0, 0).rest or 0
+            secs, kills = secs + math.max(0, r.farm - r.combat - rest * r.kills), kills + r.kills
+        end
+    end
+    if kills < L.PACE_ENOUGH then return nil, kills end
+    return math.max(6, math.min(40, secs / kills)), kills
+end
+
+-- overhead is the time between kills to count with: yours when you set it in Settings, else
+-- what you've been seen to take, else the usual.
+function L.overhead(s)
+    local set = ns.db.settings.overhead
+    if set and set ~= C.OVERHEAD then return set end
+    return (L.between(s)) or C.OVERHEAD
+end
+
 -- Sharing: K|class|spec|level|speed x1000|kills
 function L.encode(s)
     local own, kills = L.ownSpeed(s)
