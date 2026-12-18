@@ -280,6 +280,15 @@ test("dungeons are judged as farms for you alone", function()
         ns.sortBy(key)
         check(ns.sorts(key) and #ns._ui.rows() == 22, "sorts by " .. key)
     end
+    -- Summoned adds far below a dungeon don't set its level.
+    for _, d in ipairs(ns.dungeonData.dungeons) do
+        if d[2] == "Scholomance" then
+            local row = R.soloFarm(d, ns.calc.statsAt(ns.readStats(), 60), ns.price)
+            check(row and row.minLevel >= 40, "Scholomance isn't level 1 for its Frail Skeletons: " .. tostring(row and row.minLevel))
+        end
+    end
+    local rec = { kills = { { npc = 1, kills = 5 } } }
+    check(ns.learn.between({ level = 30 }, rec, {}) == nil, "kill records missing their times don't break the pace")
 end)
 
 test("class farms: what players do, by class", function()

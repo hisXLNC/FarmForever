@@ -582,6 +582,7 @@ R.BOSS_TTK = 4          -- a boss may take this many times as long to kill as a 
 R.WHOLE_RUN = 0.97      -- being able to kill this much of a dungeon is as good as all of it
 -- Dungeons inside one side's capital, which the other side can't farm.
 R.CITY_DUNGEON = { [34] = { "Alliance", "Stormwind" }, [389] = { "Horde", "Orgrimmar" } }
+R.ADD_LEVELS = 20      -- mobs this far below the level to get in are summoned adds
 R.HALF_RUN = 0.5        -- and with less than this, what you can't kill is in the way
 
 -- soloMob judges one of a dungeon's mobs for you alone. They come several at a time (pull), and
@@ -615,7 +616,11 @@ function R.soloFarm(d, me, price, trend)
             local skinning = dm.skin and R.skins(me, dm) and R.SKIN_SECONDS or 0
             local status, why, each, share, ttk = soloMob(me, dm, pull, n, v, skinning)
             total = total + n
-            row.minLevel, row.maxLevel = math.min(row.minLevel or 99, dm.min), math.max(row.maxLevel or 0, dm.max)
+            -- Adds far below the dungeon (Scholomance's level 1 Frail Skeletons, raised by its
+            -- necromancers) don't set its level.
+            if dm.max >= (enter or 0) - R.ADD_LEVELS then
+                row.minLevel, row.maxLevel = math.min(row.minLevel or 99, dm.min), math.max(row.maxLevel or 0, dm.max)
+            end
             if status == "no" then
                 cant[why] = (cant[why] or 0) + n
             else

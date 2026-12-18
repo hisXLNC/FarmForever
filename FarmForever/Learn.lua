@@ -82,7 +82,7 @@ function L.between(s, char, mobs)
     char, mobs = char or ns.char, mobs or ns.db.mobs
     local secs, kills = 0, 0
     for _, r in pairs(char.kills or {}) do
-        if r.farm > r.combat and r.kills > 0 and math.abs(r.plvl - (s.level or 0)) <= 5 then
+        if (r.farm or 0) > (r.combat or 0) and (r.kills or 0) > 0 and math.abs((r.plvl or -99) - (s.level or 0)) <= 5 then
             local info = mobs[r.npc]
             local rest = info and info.max and info.max > 0 and C.theory(s, info, info.max, 0, 0).rest or 0
             secs, kills = secs + math.max(0, r.farm - r.combat - rest * r.kills), kills + r.kills
