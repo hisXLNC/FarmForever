@@ -542,6 +542,15 @@ test("prices: one silly listing, or half a list, doesn't replace what things rea
     W.items[9001] = { name = "Rare", quality = 3, sell = 100 }
     P.record(9001, 5380000, time(), 1)
     check(ns.price(9001) > 3000000, "with no days to compare with, the listing stands")
+    W.items[5465] = { name = "Small Spider Leg", quality = 1, sell = 3 }
+    P.record(5465, 2520000, time(), 1)
+    check(ns.price(5465) == 3, "but one Small Spider Leg at 252g, when a vendor gives 3 copper, isn't: " .. ns.price(5465))
+    check(ns.worthNote(5465):find("vendor", 1, true), "the tooltip says why")
+    P.record(5465, 2520000, time(), 40)
+    check(ns.price(5465) > 2000000, "with plenty for sale at it, it's the price")
+    W.items[9002] = { name = "Recipe: Something", quality = 1, sell = 100 }
+    P.record(9002, 2000000, time(), 1)
+    check(ns.price(9002) > 1000000, "a recipe can be worth that much")
     -- A list of far fewer items than last time.
     local book = P.book()
     book.items, book.scanned = 100, time() - day
@@ -584,6 +593,11 @@ test("prices: your own scan beats another addon's unless theirs is clearly newer
     theirT = time()
     P.forget()
     check(P.worth(4306).from == "Auctionator" and P.worth(4306).ah == 300, "a clearly newer price does: " .. tostring(P.worth(4306).from))
+    -- But not one many times what your scan found plenty of: that's a listing nobody buys.
+    Auctionator.API.v1.GetAuctionPriceByItemID = function() return 570 * 8 end
+    P.forget()
+    check(P.worth(4306).from == "your scan", "a newer price eight times yours doesn't: " .. tostring(P.worth(4306).from))
+    Auctionator.API.v1.GetAuctionPriceByItemID = function() return 300 end
     -- A search at the auction house keeps how many were for sale.
     Auctionator = nil
     C_AuctionHouse.GetBrowseResults = function() return { { itemKey = { itemID = 4306 }, minPrice = 500, totalQuantity = 3 } } end
@@ -2244,7 +2258,7 @@ end)
 test("prices say when they're old or few are listed", function()
     local W, ns = fresh()
     local P = ns.prices
-    W.items[2318] = { name = "Light Leather", quality = 1, sell = 15 }
+    W.items[2318] = { name = "Light Leather", quality = 1, sell = 50 }
     P.record(2318, 5000, time(), 40)
     P.forget()
     check(P.mark(2318) == "", "a fresh price with plenty listed has no mark: " .. P.mark(2318))

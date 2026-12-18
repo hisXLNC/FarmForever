@@ -107,12 +107,33 @@ local function itemInfo(id)
     if not name then
         askLater(id)
         local known = ns.data and ns.data.items and ns.data.items[id] or ns.dungeonData and ns.dungeonData.items[id]
-        if known then return known[1], known[2], known[3] or 0, known[4] == 1, false end
+        if known then return known[1], known[2], known[3] or 0, known[4] == 1, false, P.isRecipe(known[1]) end
         return nil
     end
-    return name, quality, sellPrice or 0, bindType == 1, classID == 12
+    return name, quality, sellPrice or 0, bindType == 1, classID == 12, classID == 9 or P.isRecipe(name)
 end
 P.itemInfo = itemInfo
+
+-- isRecipe says from its name whether an item teaches a craft, for items the game hasn't loaded.
+local RECIPE_WORDS = { "Recipe:", "Pattern:", "Plans:", "Formula:", "Schematic:", "Manual:", "Design:" }
+function P.isRecipe(name)
+    if type(name) ~= "string" then return false end
+    for _, w in ipairs(RECIPE_WORDS) do
+        if name:sub(1, #w) == w then return true end
+    end
+    return false
+end
+
+-- wild says whether an auction price is one nobody pays: only a few listed of a common thing, at hundreds of times what a vendor pays. One Small Spider Leg at
+-- 252g, when a vendor gives 3 copper, made spider spots look worth thousands an hour. It needs
+-- no days of prices to compare with, so it also catches prices from other addons for things
+-- you never looked up yourself. Rare and better things, and recipes, can be worth that much.
+P.WILD_VENDOR = 200
+function P.wild(ah, supply, vendor, quality, recipe)
+    if recipe or not quality or quality > 1 or not vendor or vendor <= 0 then return false end
+    if not supply or supply > P.THIN then return false end
+    return ah > vendor * P.WILD_VENDOR
+end
 
 P.AH_CUT = 0.05 -- the auction house keeps 5% of every sale
 
@@ -128,7 +149,7 @@ end
 -- worth breaks an item's value down: what a vendor pays, the auction price, what you'd keep of
 -- it after the cut and allowing for slow sales, and why an auction price doesn't count.
 function P.worth(id)
-    local name, quality, vendor, bop, quest = itemInfo(id)
+    local name, quality, vendor, bop, quest, recipe = itemInfo(id)
     if not name then return nil end
     local w = { vendor = vendor, value = vendor }
     if quest then
@@ -146,6 +167,10 @@ function P.worth(id)
         return w
     end
     w.ah, w.from, w.supply, w.t = ah, from, supply, at
+    if P.wild(ah, supply, vendor, quality, recipe) then
+        w.why = "only a few for sale, at hundreds of times what a vendor pays"
+        return w
+    end
     w.keep = P.sellable(w.supply)
     w.net = ah * (1 - P.AH_CUT) * w.keep
     if w.net > vendor then
@@ -304,8 +329,14 @@ end
 -- Your own scan is a fair price (one silly cheap listing doesn't set it) and knows how many
 -- were for sale. Other addons mostly keep the cheapest listing, and often read the very same
 -- scan a moment after FarmForever does. So another addon's price only replaces your own
--- scan's when it's clearly newer.
+-- scan's when it's clearly newer, and not when it's many times dearer or cheaper than what your
+-- scan saw plenty of: one addon's lowest price of Tiger Meat at 1.16g, when your scan found
+-- 2,000 at 14s, is a listing nobody buys.
 P.OWN_EDGE = 3600
+function P.farFrom(own, p)
+    if not own or not own.n or own.n <= P.THIN or not own.p or own.p <= 0 then return false end
+    return p > own.p * P.WILD or p < own.p / P.WILD
+end
 function P.auctionPrice(id, now)
     now = now or time()
     local book = P.book()
@@ -321,7 +352,10 @@ function P.auctionPrice(id, now)
     if sp then offer(sp, st, "other players") end
     for _, r in ipairs(readers) do
         local ok, p, t, n = pcall(r.read, id, now)
-        if ok and (not own or (type(t) == "number" and t > own.t + P.OWN_EDGE)) then offer(p, t, r.name, n) end
+        if ok and (not own or (type(t) == "number" and t > own.t + P.OWN_EDGE))
+            and not (type(p) == "number" and P.farFrom(own, p)) then
+            offer(p, t, r.name, n)
+        end
     end
     -- When the newest price doesn't say how many were for sale, your own scan's count stands in.
     supply = supply or (own and own.n)
