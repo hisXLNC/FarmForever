@@ -1807,6 +1807,32 @@ test("the overlay shows what drops here and its price", function()
     check(silk and silk.cols[1] == "4" and silk.cols[3]:match("47s"), "silk: 4 looted, 50s on the AH less the cut: " .. tostring(silk and silk.cols[3]))
     check(silk and silk.cols[2]:match("80%%"), "silk: dropped from 4 of 5 kills: " .. tostring(silk and silk.cols[2]))
     check(junk and junk.cols[3]:match("40c"), "grey items on one line: " .. tostring(junk and junk.cols[3]))
+    -- Nothing wraps or is cut short when the text is wider than the usual columns: at a big text
+    -- size, a price with its trend, or an item with few listed.
+    W.items[4338] = { name = "Needle Threader Deluxe", quality = 2, sell = 100 }
+    ns.prices.record(4338, 33200, time(), 1)
+    kill(W, "Creature-0-1-2-3-4280-020", 15, 200, 4338)
+    local function plainText(t) return (t or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") end
+    local o = FarmForeverOverlay
+    for _, r in ipairs(o.rows) do
+        for _, fs in ipairs({ r.text, r.cols[1], r.cols[2], r.cols[3] }) do
+            fs.GetStringWidth = function(self) return #plainText(self.text) * 9 end
+        end
+    end
+    ns.overlayRefresh()
+    local needle
+    for _, r in ipairs(o.rows) do
+        for k = 1, 3 do
+            local c = r.cols[k]
+            if c.shown then
+                check(c.w >= #plainText(c.text) * 9, ("column %d fits %q: %s"):format(k, plainText(c.text), tostring(c.w)))
+            end
+        end
+        if r.text.shown and plainText(r.text.text):find("listed", 1, true) then needle = r.text end
+    end
+    check(needle and plainText(needle.text):find("Needle Thr", 1, true), "the name gives way only as much as it must: " .. tostring(needle and plainText(needle.text)))
+    check(needle and #plainText(needle.text) * 9 <= needle.w, "and then fits: " .. tostring(needle and needle.w))
+    check(o:GetWidth() >= 320, "the overlay is at least its usual width: " .. o:GetWidth())
     ns.db.settings.overlayDrops = false
     for _, l in ipairs(ns.overlayLines()) do check(not l:match("Drops here"), "can be switched off") end
 end)
