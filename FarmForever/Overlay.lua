@@ -262,7 +262,8 @@ function ns.overlayRows()
                     end
                 end
                 local mark = ns.prices.mark and ns.prices.mark(e.id, true) or ""
-                add(nil, shortItem(e, mark ~= "" and 13 or nil) .. mark, { e.got and tostring(e.got) or DIM .. "-|r", chance, price }, "drop")
+                add(nil, shortItem(e) .. mark, { e.got and tostring(e.got) or DIM .. "-|r", chance, price }, "drop")
+                rows[#rows].item, rows[#rows].mark = e, mark
             end
             if junk > 0 then add(nil, DIM .. "Vendor trash|r", { "", "", DIM .. C.money(junk) .. "|r" }, "junk") end
         end
@@ -359,7 +360,18 @@ end
 -- Layout, in pixels: the overlay's width, the label column, and the drop columns from the right.
 local WIDTH, PAD, ROW, SEP, BIG = 320, 8, 15, 7, 21
 local LABEL = 50
-local COLS = { { right = 72 + 46, width = 26 }, { right = 72, width = 44 }, { right = 0, width = 68 } } -- got, drop, each
+local COLS = { { width = 26 }, { width = 44 }, { width = 68 } } -- got, drop, each: at least this wide
+local GAP = 6        -- between the drop columns
+local NAME_MIN = 130 -- room an item's name gets at least, before the overlay grows wider
+local NAME_LETTERS = 12 -- an item's name keeps at least this many letters next to its mark
+
+-- textWidth is how wide a font string draws some text, or nil where that can't be measured.
+local function textWidth(fs, text)
+    if not fs.GetStringWidth then return end
+    fs:SetText(text or "")
+    local w = fs:GetStringWidth()
+    return type(w) == "number" and w or nil
+end
 local MAX_ROWS = 22
 
 local here -- the spot you're in, for the tooltip
@@ -387,6 +399,32 @@ local function update()
     end
     local rows, at, clock = ns.overlayRows()
     here = at
+    -- The drop columns are as wide as what's in them (prices with a trend, or a big text size,
+    -- would otherwise wrap onto the next line), and the overlay grows when they leave too little
+    -- room for the item names.
+    local colW, probe = {}, o.rows[1].cols[3]
+    for k = 1, #COLS do colW[k] = COLS[k].width end
+    for _, row in ipairs(rows) do
+        if row.cols then
+            for k = 1, #COLS do
+                local w = textWidth(probe, row.cols[k])
+                if w and w + 2 > colW[k] then colW[k] = math.ceil(w + 2) end
+            end
+        end
+    end
+    local colsW = colW[1] + colW[2] + colW[3] + 2 * GAP
+    local scale = tonumber(ns.db.settings.textSize) or 1
+    -- Names need room for their first dozen letters, and a mark ("· 1 listed") after them.
+    local nameW, nameProbe = NAME_MIN * scale, o.rows[1].text
+    for _, row in ipairs(rows) do
+        if row.item and row.mark ~= "" then
+            local w = textWidth(nameProbe, shortItem(row.item, NAME_LETTERS) .. row.mark)
+            if w and w > nameW then nameW = w end
+        end
+    end
+    local width = math.max(WIDTH, math.ceil(2 * PAD + nameW + 4 + colsW))
+    o:SetWidth(width)
+    o.title:SetWidth(width - 2 * PAD - 62)
     o.title:SetText(placeTitle())
     o.mid:SetText("")
     o.clock:SetText(clock and (DIM .. clock .. "|r") or "")
@@ -416,12 +454,12 @@ local function update()
                 -- The goal's bar, above its line.
                 o.goalBack:ClearAllPoints()
                 o.goalBack:SetPoint("TOPLEFT", PAD, y - 2)
-                o.goalBack:SetSize(WIDTH - 2 * PAD, 5)
+                o.goalBack:SetSize(width - 2 * PAD, 5)
                 o.goalBack:Show()
                 if row.frac > 0 then
                     o.goalFill:ClearAllPoints()
                     o.goalFill:SetPoint("TOPLEFT", PAD, y - 2)
-                    o.goalFill:SetSize(math.max(1, (WIDTH - 2 * PAD) * row.frac), 5)
+                    o.goalFill:SetSize(math.max(1, (width - 2 * PAD) * row.frac), 5)
                     o.goalFill:Show()
                 end
                 y = y - 10
@@ -434,27 +472,42 @@ local function update()
                 r.label:Show()
                 left = PAD + LABEL
             end
-            local right = WIDTH - PAD
+            local right = width - PAD
             if row.cols then
-                for k, c in ipairs(r.cols) do
+                local fromRight = 0
+                for k = #r.cols, 1, -1 do
+                    local c = r.cols[k]
                     c:ClearAllPoints()
-                    c:SetPoint("TOPRIGHT", -PAD - COLS[k].right, y)
+                    c:SetWidth(colW[k])
+                    c:SetPoint("TOPRIGHT", -PAD - fromRight, y)
+                    fromRight = fromRight + colW[k] + GAP
                     c:SetText(row.cols[k] or "")
                     c:Show()
                 end
-                right = WIDTH - PAD - COLS[1].right - COLS[1].width - 4
+                right = width - PAD - colsW - 4
             end
             if row.right then
                 r.right:ClearAllPoints()
                 r.right:SetPoint("TOPRIGHT", -PAD, y)
                 r.right:SetText(row.right)
                 r.right:Show()
-                right = WIDTH / 2
+                right = width / 2
             end
             r.text:ClearAllPoints()
             r.text:SetPoint("TOPLEFT", left, y)
             r.text:SetWidth(right - left)
-            r.text:SetText(row.text)
+            local text = row.text
+            -- An item's name gives way to its mark ("· 1 listed"), but only as much as it must.
+            if row.item and row.mark ~= "" then
+                local most = #(row.item.name or "")
+                local w = textWidth(r.text, text)
+                while w and w > right - left and most > 6 do
+                    most = most - 1
+                    text = shortItem(row.item, most) .. row.mark
+                    w = textWidth(r.text, text)
+                end
+            end
+            r.text:SetText(text)
             r.text:Show()
             y = y - ROW
         end
@@ -543,6 +596,7 @@ local function build()
         for k = 1, #COLS do
             local c = o:CreateFontString(nil, "OVERLAY", ns.skin.font("small", true))
             c:SetJustifyH("RIGHT")
+            c:SetWordWrap(false)
             c:SetWidth(COLS[k].width)
             r.cols[k] = c
         end
