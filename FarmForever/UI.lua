@@ -136,6 +136,8 @@ local SPOT_COLS = {
     { key = "mobs", title = "Mobs", w = 150 },
     { key = "drops", title = "Main drops", w = 270, tip = "The items that make most of the money here, with what each sells for on the auction house now (from your scan, other players' scans, or another price addon you have loaded, whichever is newest). Grey prices are vendor prices: no auction house price is known yet, or the vendor pays more.\n\n|cffffaa333 listed|r: few are for sale, so it may sell slowly or for less.\n|cff8888886d old|r: the price hasn't been seen for that long (set how old counts in Settings).\n\nHover a row for drop chances and price trends." },
     { key = "worth", title = "Expected", w = 120, tip = "The best guess of what you'll make an hour here, and what the list is ranked by.\n\nUntil someone has farmed here it's the same as 'By your stats' (marked 'stats'). Once you or players like you farm here, it moves towards what was actually made: the more time farmed, the more the real results count, and your own time counts double. The trip there is allowed for when Polestar can time it." },
+    { key = "xp", title = "XP/h", w = 75, xpOnly = true, tip = "The experience you should get an hour here, without the rested bonus (which is on top). Click to list the spots by it.\n\nIt comes from the same kills an hour as the gold, and what a mob of its level gives at yours. That starts from the original game's formula, and is corrected by what your own kills give once 20 of them were counted. Once you farm here, it moves towards what you really got. Kills in a group don't count." },
+    { key = "both", title = "Gold+XP", w = 75, xpOnly = true, tip = "Gold and experience together, out of 100: how close this spot comes to the best gold and to the best experience of the places you can farm, half each. Click to list the spots by it: best while levelling when you want both." },
     { key = "trip", title = "Trip", w = 60, tip = "How long it takes to get there from where you are, by Polestar's travel planner (flight paths and boats included). Needs Polestar." },
     { key = "theory", title = "By your stats", titleAt = "By stats at %d", w = 95, tip = "Worked out from your character alone: how fast your level, gear and spec should kill these mobs, how much resting that needs, the time to loot and walk to the next one, and what they drop at today's prices. Never changes because of what anyone actually made.\n\nWhere the mobs come back too slowly to keep you busy for an hour, it's worked out as a |cff66ccffloop|r with the spots next to it that are no more dangerous for you: you clear this one, then the best of those, and come back. Hover the row to see what the loop takes in." },
     { key = "you", title = "You made", w = 80, tip = "What you actually made an hour here, at about your current level." },
@@ -400,6 +402,15 @@ local function spotTooltip(owner, row)
     elseif row.partOf then
         GameTooltip:AddLine(("Part of the loop around %s. This is what it makes on its own."):format(spotPlace(row.partOf)), 0.4, 0.8, 1, true)
     end
+    if row.xp then
+        local best = row.mobs[1]
+        GameTooltip:AddLine(("Experience: about %s an hour%s%s. The rested bonus is on top."):format(C.xpText(row.xp),
+            best and best.xp and best.xp > 0 and (", " .. math.floor(best.xp + 0.5) .. " a kill") or "",
+            row.youXp and (" (you got " .. C.xpText(row.youXp) .. ")") or ""), 0.75, 0.6, 1, true)
+    end
+    if row.rep then
+        GameTooltip:AddLine(("Killing these costs you standing with %s."):format(row.rep), 1, 0.67, 0.2, true)
+    end
     if row.busy and row.busy > 0 then
         GameTooltip:AddLine(("Busy: %d other player%s farmed here in the last %d hours, so expect fewer mobs (the estimate allows for it)."):format(
             row.busy, row.busy == 1 and "" or "s", ns.rank.BUSY_HOURS), 1, 0.67, 0.2, true)
@@ -548,7 +559,17 @@ end
 
 local COLS = { spots = SPOT_COLS, gather = GATHER_COLS, dungeons = DUNGEON_COLS, cheese = CHEESE_COLS, history = HISTORY_COLS, places = PLACES_COLS }
 local function tab() return COLS[ns.db.settings.tab] and ns.db.settings.tab or "spots" end
-local function cols() return COLS[tab()] end
+-- Experience columns show only while there's experience to get.
+local SPOT_COLS_CAPPED = {}
+for _, col in ipairs(SPOT_COLS) do
+    if not col.xpOnly then SPOT_COLS_CAPPED[#SPOT_COLS_CAPPED + 1] = col end
+end
+local function givesXP() return (viewLevel or ns.stats().level or 1) < C.MAX_LEVEL end
+local function cols()
+    local list = COLS[tab()]
+    if list == SPOT_COLS and not givesXP() then return SPOT_COLS_CAPPED end
+    return list
+end
 
 -- historyRows lists your finished sessions, newest first, with today's total on top.
 local function historyRows()
@@ -656,9 +677,25 @@ function ns.hideSpot(key)
     if finish then finish() end
 end
 
+-- A spot that's too crowded is hidden for a while: hidden[key] is then the time it comes back.
+ns.CROWDED_HOURS = 2
+function ns.crowdedSpot(key)
+    local _, hidden = marks()
+    hidden[key] = time() + ns.CROWDED_HOURS * 3600
+    if finish then finish() end
+    if ns.overlayRefresh then ns.overlayRefresh() end
+end
+
+-- isHidden says whether a spot is hidden now, and forgets the ones whose time is up.
+function ns.isHidden(key)
+    local _, hidden = marks()
+    local v = hidden[key]
+    if type(v) == "number" and v <= time() then hidden[key], v = nil, nil end
+    return v and true or false
+end
+
 function ns.unhideAll()
-    local n = 0
-    for _ in pairs(select(2, marks())) do n = n + 1 end
+    local n = ns.hiddenCount()
     ns.char.hidden = {}
     if finish then finish() end
     if ns.overlayRefresh then ns.overlayRefresh() end
@@ -666,8 +703,11 @@ function ns.unhideAll()
 end
 
 function ns.hiddenCount()
-    local n = 0
-    for _ in pairs(select(2, marks())) do n = n + 1 end
+    local n, keys = 0, {}
+    for key in pairs(select(2, marks())) do keys[#keys + 1] = key end
+    for _, key in ipairs(keys) do
+        if ns.isHidden(key) then n = n + 1 end
+    end
     return n
 end
 
@@ -696,12 +736,12 @@ end
 -- starred ones first, the rest in the order they were ranked.
 local function filtered(list)
     local st = ns.db.settings
-    local stars, hidden = marks()
+    local stars = marks()
     local map = st.zoneOnly and ns.whereAmI() or nil
     local top, rest = {}, {}
     for _, row in ipairs(list) do
         local key = row.key
-        if not hidden[key]
+        if not ns.isHidden(key)
             and not (st.safeOnly and row.status ~= "ok")
             and not (map and row.map ~= map)
             and not (st.starredOnly and not stars[key])
@@ -731,7 +771,8 @@ local function rate(row) return (row.sec or 0) > 0 and row.value / row.sec * 360
 local SORTS = {
     spots = {
         place = byPlace, mobs = function(row) return plain(mobsText(row)) end, drops = byDrops,
-        worth = function(row) return row.worth or row.expected end, trip = function(row) return row.trip end,
+        worth = function(row) return row.worth or row.expected end,
+        xp = function(row) return givesXP() and row.xp or nil end, both = function(row) return givesXP() and row.both or nil end, trip = function(row) return row.trip end,
         theory = function(row) return row.theory end, you = function(row) return row.you end,
         players = function(row) return row.players end, status = byStatus,
     },
@@ -900,7 +941,12 @@ local function setRow(r, row)
             row.players and (gph(row.players) .. " |cffaaaaaa(" .. row.playersN .. ")|r") or gph(nil),
             COLOR[row.status] .. (row.status == "ok" and "safe" or row.status == "risky" and "risky" or "can't") .. "|r"
                 .. (row.over and " |cffffaa33over-farmed|r" or (row.busy or 0) > 0 and " |cffffaa33busy|r" or "")
-                .. (row.found and " |cff66ccfffound|r" or "") .. (row.loop and " |cff66ccffloop|r" or "") }
+                .. (row.found and " |cff66ccfffound|r" or "") .. (row.loop and " |cff66ccffloop|r" or "")
+                .. (row.rep and " |cffffaa33loses rep|r" or "") }
+        if givesXP() then
+            table.insert(texts, 6, row.xp and (C.xpText(row.xp) .. (row.youXp and "" or " |cff888888stats|r")) or "|cff777777-|r")
+            table.insert(texts, 7, row.both and ("%d"):format(row.both + 0.5) or "|cff777777-|r")
+        end
     end
     for i, c in ipairs(r.cells) do c:SetText(texts[i] or "") end
     if r.bar then
@@ -1214,7 +1260,7 @@ finish = function()
     elseif #data > 0 or spots then
         local hidden = spots and ns.hiddenCount() or 0
         local by = sortState()
-        footer = ("%d %s, starred first, then " .. (by and "by the column you clicked" or "best first") .. ". Expected = by your stats until you or players like you farm there. Click a star to keep a spot on top; right-click a row to hide it or route there.%s")
+        footer = ("%d %s, starred first, then " .. (by and "by the column you clicked" or "best first") .. ". Expected = by your stats until you or players like you farm there. Click a star to keep a spot on top; right-click a row to hide it (for good, or 2 hours when it's crowded) or route there.%s")
             :format(#data, ({ dungeons = "dungeons", gather = "gathering spots" })[tab()] or "spots",
                 hidden > 0 and (" |cffffaa33%d hidden|r (/ff unhide brings them back)."):format(hidden) or "")
         if tab() == "dungeons" then footer = ("%d dungeons, " .. (by and "by the column you clicked" or "best first") .. ". Alone, except where marked group. Hover a row for what's inside and what you can't kill."):format(#data) end
@@ -1301,13 +1347,17 @@ ns.routeTo = pin
 -- goBest routes you to the best place you can farm now.
 function ns.goBest()
     local rows = ns.rank.spots(ns.db, ns.char, ns.readStats(), ns.price, { overhead = ns.learn.overhead(ns.stats()) })
-    if not rows[1] then
+    local best
+    for _, row in ipairs(rows) do
+        if not ns.isHidden(row.key) then best = row break end
+    end
+    if not best then
         ns.print("no farm spots for your level yet. Ride around and they'll turn up.")
         return
     end
-    ns.print(("best for you: %s, about %s an hour."):format(place(rows[1]), C.money(rows[1].expected)))
-    pin(rows[1])
-    return rows[1]
+    ns.print(("best for you: %s, about %s an hour."):format(place(best), C.money(best.expected)))
+    pin(best)
+    return best
 end
 
 local function build()
@@ -1678,6 +1728,10 @@ local function build()
                             ns.hideSpot(row.key)
                             ns.print("spot hidden. /ff unhide brings hidden spots back.")
                         end)
+                        root:CreateButton(("Too crowded: hide it for %d hours"):format(ns.CROWDED_HOURS), function()
+                            ns.crowdedSpot(row.key)
+                            ns.print(("spot hidden for %d hours. The next best is on top of the list."):format(ns.CROWDED_HOURS))
+                        end)
                         root:CreateButton("Route there", function() pin(row) end)
                     end)
                 else
@@ -1764,6 +1818,14 @@ SlashCmdList.FARMFOREVER = function(msg)
         ns.setTheme(arg)
     elseif cmd == "unhide" then
         ns.print(("%d hidden spots are back in the list."):format(ns.unhideAll()))
+    elseif cmd == "crowded" then
+        local map, cx, cy = ns.whereAmI()
+        if map then
+            ns.crowdedSpot(ns.spotKey(map, cx, cy))
+            ns.print(("this spot is hidden for %d hours. /ff go routes you to the best one left."):format(ns.CROWDED_HOURS))
+        else
+            ns.print("can't tell where you are.")
+        end
     elseif cmd == "compact" then
         ns.db.settings.overlayCompact = not ns.db.settings.overlayCompact
         if ns.overlayUpdate then ns.overlayUpdate() end
@@ -1802,7 +1864,7 @@ SlashCmdList.FARMFOREVER = function(msg)
     elseif cmd == "go" or cmd == "best" then
         ns.goBest()
     elseif cmd == "help" then
-        ns.print("/ff opens the window. /ff check: what works on this game client. /ff export and /ff import: swap data as a code. /ff minimap: show or hide the minimap button. /ff go: route to your best farm spot (with TomTom's arrow when installed). /ff settings: all the options. /ff elites: include elite mobs or leave them out. /ff goal <gold>: a gold goal for the day on the overlay (0 for none). /ff compact: shrink the overlay to one line. /ff unhide: bring back the spots you hid. /ff theme modern|classic: how the windows look. /ff overlay: show or hide the overlay. /ff clickthrough: let clicks go through the overlay (hold Alt to use it). /ff new: start a new session. /ff share on|off: share data with other players. /ff vendor: switch between auction house and vendor prices. /ff overhead <seconds>: time per kill spent looting and walking (now " .. ns.db.settings.overhead .. ").")
+        ns.print("/ff opens the window. /ff check: what works on this game client. /ff export and /ff import: swap data as a code. /ff minimap: show or hide the minimap button. /ff go: route to your best farm spot (with TomTom's arrow when installed). /ff settings: all the options. /ff elites: include elite mobs or leave them out. /ff goal <gold>: a gold goal for the day on the overlay (0 for none). /ff compact: shrink the overlay to one line. /ff crowded: hide the spot you're at for 2 hours. /ff unhide: bring back the spots you hid. /ff theme modern|classic: how the windows look. /ff overlay: show or hide the overlay. /ff clickthrough: let clicks go through the overlay (hold Alt to use it). /ff new: start a new session. /ff share on|off: share data with other players. /ff vendor: switch between auction house and vendor prices. /ff overhead <seconds>: time per kill spent looting and walking (now " .. ns.db.settings.overhead .. ").")
     else
         FarmForever_Toggle()
     end

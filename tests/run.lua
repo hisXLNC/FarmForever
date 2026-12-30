@@ -2589,6 +2589,134 @@ test("skins count when your Skinning is enough for the mob, and take a moment", 
     check(R.skins(me, low) and not R.skins(me, high) and R.SKIN_SECONDS > 0, "so only what you can skin adds its time")
 end)
 
+-- spotOf is the ranked spot that has a mob in it.
+local function spotOf(ns, npc)
+    for _, row in ipairs(ns.rank.spots(ns.db, ns.char, ns.readStats(), ns.price, { showUnsafe = true })) do
+        for _, m in ipairs(row.mobs) do if m.npc == npc then return row end end
+    end
+end
+
+test("experience: the formula, and what the game says about a kill", function()
+    local W, ns = fresh()
+    local C = ns.calc
+    check(C.mobXP(55, 55) == 320 and C.mobXP(55, 57) == 352, "even level, and two above")
+    check(near(C.mobXP(55, 53), 320 * (1 - 2 / 16)), "two below: " .. C.mobXP(55, 53))
+    check(C.greyLevel(55) == 43 and C.mobXP(55, 43) == 0 and C.mobXP(55, 44) > 0, "grey mobs give nothing")
+    check(C.mobXP(55, 55, "elite") == 640 and C.mobXP(60, 60) == 0, "elites double, nothing at the cap")
+    check(near(C.infoXP(55, { min = 55, max = 57 }), 336), "a mob of three levels: the middle")
+    local name, xp = ns.parseXP("Soulless Ghoul dies, you gain 320 experience.")
+    check(name == "Soulless Ghoul" and xp == 320, "a plain kill")
+    name, xp = ns.parseXP("Soulless Ghoul dies, you gain 1,040 experience. (+520 exp Rested bonus)")
+    check(name == "Soulless Ghoul" and xp == 520, "the rested bonus is taken off: " .. tostring(xp))
+    check(not ns.parseXP("You gain 5000 experience."), "a quest isn't a kill")
+    COMBATLOG_XPGAIN_FIRSTPERSON = "%1$s stirbt, Ihr bekommt %2$d Erfahrung."
+    name, xp = ns.parseXP("Seelenloser Ghul stirbt, Ihr bekommt 320 Erfahrung.")
+    check(name == "Seelenloser Ghul" and xp == 320, "in another language")
+    COMBATLOG_XPGAIN_FIRSTPERSON = nil
+end)
+
+test("experience is counted for the mob you loot, and corrects the formula", function()
+    local W, ns = fresh()
+    local C = ns.calc
+    local level = ns.stats().level
+    local each = C.mobXP(level, 30)
+    target(W, MOB, 30)
+    for i = 1, 25 do
+        W.fire("CHAT_MSG_COMBAT_XP_GAIN", ("Thornweaver dies, you gain %d experience."):format(each * 1.5))
+        kill(W, MOB .. i, 10, 50)
+    end
+    local r
+    for _, rec in pairs(ns.char.kills) do r = rec end
+    check(r.kills == 25 and r.xpKills == 25 and near(r.xp, 25 * math.floor(each * 1.5), 1), "25 kills with their experience: " .. tostring(r.xp))
+    check(near(ns.char.session.xp, r.xp), "and in the session")
+    local factor = ns.rank.xpFactor(ns.db, ns.char)
+    check(near(factor, 1.5, 0.02), "the formula is corrected by your kills: " .. factor)
+    local row = spotOf(ns, 4280)
+    check(row.youXp and near(row.youXp, r.xp / r.farm * 3600, 1), "what you really got an hour")
+    check(row.xp > 0 and row.both > 0 and row.both <= 100, "an estimate, and a score with gold: " .. tostring(row.both))
+    -- A kill in a group, a quest and a mob you never loot leave no trace.
+    W.groupSize = 3
+    W.fire("CHAT_MSG_COMBAT_XP_GAIN", "Thornweaver dies, you gain 100 experience.")
+    W.groupSize = 0
+    kill(W, MOB .. "g", 10, 50)
+    check(r.kills == 26 and r.xpKills == 25, "a kill in a group counts for gold only")
+    W.fire("CHAT_MSG_COMBAT_XP_GAIN", "Someone Else dies, you gain 100 experience.")
+    kill(W, MOB .. "h", 10, 50)
+    check(r.xpKills == 25, "another mob's experience isn't taken")
+    -- Hidden values are left alone.
+    local secret = "Thornweaver dies, you gain 99 experience."
+    W.secret[secret] = true
+    W.fire("CHAT_MSG_COMBAT_XP_GAIN", secret)
+    kill(W, MOB .. "i", 10, 50)
+    check(r.xpKills == 25, "a hidden message is ignored")
+end)
+
+test("standing lost by a kill is learned and shown", function()
+    local W, ns = fresh()
+    target(W, MOB, 30)
+    W.fire("CHAT_MSG_COMBAT_XP_GAIN", "Thornweaver dies, you gain 150 experience.")
+    W.fire("CHAT_MSG_COMBAT_FACTION_CHANGE", "Reputation with Timbermaw Hold decreased by 25.")
+    kill(W, MOB .. "1", 10, 50)
+    check(ns.db.mobs[4280].rep and ns.db.mobs[4280].rep["Timbermaw Hold"] == 25, "said after the kill")
+    W.advance(30)
+    W.fire("CHAT_MSG_COMBAT_FACTION_CHANGE", "Reputation with Ratchet decreased by 5.")
+    W.fire("CHAT_MSG_COMBAT_XP_GAIN", "Thornweaver dies, you gain 150 experience.")
+    kill(W, MOB .. "2", 10, 50)
+    check(ns.db.mobs[4280].rep["Ratchet"] == 5, "or just before it")
+    check(ns.rank.repLoss(ns.db, 6188) == "Timbermaw Hold", "the Timbermaw are known from the start")
+    local row = spotOf(ns, 4280)
+    check(row.rep, "the spot says so")
+    GameTooltip.lines = {}
+    ns._ui.spotTooltip(UIParent, row)
+    local said = table.concat(GameTooltip.lines, " / ")
+    check(said:find("costs you standing with", 1, true) and said:find("Experience: about", 1, true), "and the tooltip: " .. said)
+end)
+
+test("the experience columns sort, and go at the cap", function()
+    local W, ns = fresh()
+    SlashCmdList.FARMFOREVER("")
+    ns.db.settings.tab = "spots"
+    local list = {
+        { key = "1429:1:1", map = 1429, cx = 1, cy = 1, status = "ok", mobs = {}, main = {}, expected = 300, xp = 10000, both = 60 },
+        { key = "1429:2:2", map = 1429, cx = 2, cy = 2, status = "ok", mobs = {}, main = {}, expected = 200, xp = 30000, both = 83 },
+        { key = "1429:3:3", map = 1429, cx = 3, cy = 3, status = "ok", mobs = {}, main = {}, expected = 100, xp = 20000, both = 50 },
+    }
+    local function keys()
+        local out = {}
+        for _, r in ipairs(ns.sortRows(list)) do out[#out + 1] = r.key:sub(-1) end
+        return table.concat(out)
+    end
+    ns.sortBy("xp")
+    check(keys() == "231", "by experience: " .. keys())
+    ns.sortBy("both")
+    check(keys() == "213", "by both: " .. keys())
+    -- A level 60 gets no experience: no columns, no figures.
+    local me = {}
+    for k, v in pairs(ns.readStats()) do me[k] = v end
+    me.level = 60
+    ns.data = { mobs = { [1] = { "Ghoul", 58, 59, 0, 4000, 100, 200, 0, {} } }, items = {}, spots = { { 1429, 1, 1, 0.15, 0.15, { 1, 10, 300 } } } }
+    local row = ns.rank.spots(ns.db, ns.char, me, ns.price, { showUnsafe = true })[1]
+    check(row and not row.xp and not row.both, "nothing at the cap")
+end)
+
+test("a crowded spot is hidden for two hours", function()
+    local W, ns = fresh()
+    SlashCmdList.FARMFOREVER("")
+    local list = { { key = "1429:1:1", map = 1429, cx = 1, cy = 1, status = "ok", mobs = {}, main = {} } }
+    ns.crowdedSpot("1429:1:1")
+    check(#ns.filterSpots(list) == 0 and ns.hiddenCount() == 1, "hidden")
+    W.epoch = W.epoch + 2 * 3600 - 60
+    check(ns.isHidden("1429:1:1"), "still hidden a minute before")
+    W.epoch = W.epoch + 61
+    check(#ns.filterSpots(list) == 1 and ns.hiddenCount() == 0, "and back after two hours")
+    ns.hideSpot("1429:1:1")
+    W.epoch = W.epoch + 100 * 3600
+    check(ns.isHidden("1429:1:1"), "one hidden for good stays hidden")
+    SlashCmdList.FARMFOREVER("unhide")
+    SlashCmdList.FARMFOREVER("crowded")
+    check(ns.isHidden("1429:4:6"), "/ff crowded hides the spot you're at")
+end)
+
 test("settings can be searched", function()
     local _, ns = fresh()
     SlashCmdList.FARMFOREVER("settings")

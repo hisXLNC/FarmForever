@@ -235,7 +235,7 @@ function ns.overlayRows()
     -- A better place you can farm, if one makes at least a fifth more.
     local mine = here and here.expected or 0
     for _, row in ipairs(st.ovBetter ~= false and ranked() or {}) do
-        if row.status ~= "no" and row.key ~= (here and here.key) and not (ns.char.hidden and ns.char.hidden[row.key]) then
+        if row.status ~= "no" and row.key ~= (here and here.key) and not ns.isHidden(row.key) then
             if row.expected > mine * 1.2 and row.expected > 0 then
                 local x, y = row.x or (row.cx + 0.5) / ns.GRID, row.y or (row.cy + 0.5) / ns.GRID
                 add("Better", ("%s %d, %d · %s%s/h|r"):format(ns.mapName(row.map), x * 100 + 0.5, y * 100 + 0.5,

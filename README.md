@@ -54,7 +54,9 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
 - `/ff` opens the window, which has **Farm spots**, **Gathering**, **Dungeons**, **Class farms**, **History** and **Places** tabs.
   - **Cards** under the tabs sum up what the tab shows: the best spot for you now, the spot you're in and your kill speed; on History, today, the last 7 days, your best session and your average.
   - **Search** the farm spots and gathering spots by place, mob or what drops, and narrow them with **Safe only**, **This zone** and **Starred**.
-  - **Star** a spot (click its star, or right-click the row) to keep it at the top. Right-click a row to **hide** a spot you don't want suggested; `/ff unhide` or Settings > Farming brings hidden spots back.
+  - **Star** a spot (click its star, or right-click the row) to keep it at the top. Right-click a row to **hide** a spot you don't want suggested; `/ff unhide` or Settings > Farming brings hidden spots back. **Too crowded** in the same menu (or `/ff crowded` where you stand) hides it for 2 hours only.
+  - **XP/h** and **Gold+XP**, until level 60: the experience a spot should give an hour, and how good it is for gold and experience together. Click either heading to list the spots by it.
+  - **loses rep** marks spots where a kill costs you standing with a faction. FarmForever learns that from what the game says after a kill.
   - Next to a price, an orange **3 listed** means few are for sale, so it may sell slowly or for less, and a grey **6d old** means the price hasn't been seen for that long (Settings > Prices sets how old counts). When far fewer than usual are for sale, at many times an item's usual price, its usual price counts instead.
   - **Gathering** ranks herb and ore spots the same way, from what you and others gathered and every node in the game database, and marks the ones that need more skill than you have.
   - On Gathering, the **Skill needed** column says the most skill a node there needs (green when you have it), and **If skill were** shows what you could gather if your Mining or Herbalism were at another skill (only the ones you have; both if you have neither), up to the most any node needs. Nodes of a gathering profession you don't have are left out, so a miner sees ore and no herbs; tick **Other professions** to see them too. Tick **Show can't farm** to list the spots that need more skill than you have.
@@ -85,7 +87,7 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
 - **More commands:**
   - `/ff overlay` shows or hides the overlay.
   - `/ff compact` shrinks the overlay to one line, or back. `/ff goal 500` sets a gold goal for the day (0 for none).
-  - `/ff unhide` brings back the spots you hid.
+  - `/ff crowded` hides the spot you're at for 2 hours. `/ff unhide` brings back the spots you hid.
   - `/ff clickthrough` lets clicks go through the overlay to the game, or stops that. Hold Alt to use the overlay while it's on.
   - `/ff go` routes you to the best spot for you right now.
   - `/ff new` starts a new session.
@@ -96,6 +98,8 @@ If the game lists the addon as out of date, type `/dump (select(4, GetBuildInfo(
   - `/ff help` lists the commands.
 
 ## How it works
+
+**Experience.** It comes from the same kills an hour as the gold, times what a mob of its level gives at yours: the original game's formula at first, corrected by what your own kills gave once 20 have been counted. The rested bonus isn't counted, as it runs out, and neither are kills in a group. Once you farm a spot, its figure moves towards what you really got there. Experience isn't shared with other players.
 
 **Skinning.** A mob's skins count towards what a kill is worth when you know Skinning and have the skill its level takes (five times its level past 20, ten a level from 10 to 20), and skinning adds a few seconds to each kill.
 

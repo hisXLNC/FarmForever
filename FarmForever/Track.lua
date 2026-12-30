@@ -295,6 +295,82 @@ local function sessionKill(npc)
     return s
 end
 
+-- Experience and standing ----------------------------------------------------------------------
+--
+-- The game says in chat what a kill gave, when the mob dies; which mob it was is known when you
+-- loot it. So what was said waits here, by the mob's name, until its corpse is looted.
+-- Kills made in a group are left out: the group shares them.
+
+local XP_WAIT = 180
+local xpHeard = {}        -- { name, xp, t, rep = { [faction] = standing lost } }
+local repHeard            -- { faction, n, t }: standing lost just before the kill was said
+
+-- pattern turns one of the game's own texts ("%s dies, you gain %d experience.") into something
+-- to look for, so it works in every language.
+local function pattern(text, fallback)
+    text = type(text) == "string" and text or fallback
+    text = text:gsub("%%%d*%$?s", "\1"):gsub("%%%d*%$?d", "\2")
+    text = text:gsub("[%(%)%.%+%-%*%?%[%]%^%$%%]", "%%%0")
+    return (text:gsub("\1", "(.+)"):gsub("\2", "([%%d%%.,]+)"))
+end
+local function number(s) return tonumber((tostring(s or ""):gsub("%D", ""))) end
+
+-- parseXP reads a kill's message: the mob's name and what it gave without the rested bonus.
+function ns.parseXP(text)
+    local name, xp = text:match(pattern(COMBATLOG_XPGAIN_FIRSTPERSON, "%s dies, you gain %d experience."))
+    xp = number(xp)
+    if not name or not xp or xp <= 0 then return end
+    local sign, bonus = text:match("%(%s*([%+%-]?)([%d%.,]+)")
+    bonus = number(bonus)
+    if bonus and sign ~= "-" and bonus < xp then xp = xp - bonus end
+    return name, xp
+end
+
+local function alone() return (ns.call(GetNumGroupMembers) or 0) == 0 end
+
+ns.on("CHAT_MSG_COMBAT_XP_GAIN", function(text)
+    text = ns.known(text)
+    if type(text) ~= "string" or inDungeon() or not alone() then return end
+    local name, xp = ns.parseXP(text)
+    if not name then return end
+    ns.note("xpSeen")
+    local e = { name = name, xp = xp, t = now() }
+    if repHeard and e.t - repHeard.t <= 1 then e.rep, repHeard = { [repHeard.faction] = repHeard.n }, nil end
+    xpHeard[#xpHeard + 1] = e
+    if #xpHeard > 50 then table.remove(xpHeard, 1) end
+end)
+
+ns.on("CHAT_MSG_COMBAT_FACTION_CHANGE", function(text)
+    text = ns.known(text)
+    if type(text) ~= "string" or inDungeon() or not alone() then return end
+    local faction, n = text:match(pattern(FACTION_STANDING_DECREASED, "Reputation with %s decreased by %d."))
+    n = number(n)
+    if not faction or not n then return end
+    local last = xpHeard[#xpHeard]
+    if last and now() - last.t <= 1 then
+        last.rep = last.rep or {}
+        last.rep[faction] = n
+    else
+        repHeard = { faction = faction, n = n, t = now() }
+    end
+end)
+
+-- takeXP finds what the game said about a mob you've just looted, oldest kill first.
+local function takeXP(npc)
+    local name = ns.db.mobs[npc] and ns.db.mobs[npc].name
+    if not name then
+        local dm = ns.rank and ns.rank.dataMob(npc)
+        name = dm and dm.name
+    end
+    local t = now()
+    for i = #xpHeard, 1, -1 do
+        if t - xpHeard[i].t > XP_WAIT then table.remove(xpHeard, i) end
+    end
+    for i, e in ipairs(xpHeard) do
+        if e.name == name then return table.remove(xpHeard, i) end
+    end
+end
+
 -- countKill counts a corpse the first time it is looted and returns where its loot goes.
 local function countKill(guid, npc)
     if looted[guid] ~= nil then return looted[guid] end
@@ -315,7 +391,18 @@ local function countKill(guid, npc)
     looted[guid] = r
     r.kills = r.kills + 1
     ns.note("kill")
-    sessionKill(npc)
+    local session = sessionKill(npc)
+    local gave = takeXP(npc)
+    if gave then
+        r.xp, r.xpKills = (r.xp or 0) + gave.xp, (r.xpKills or 0) + 1
+        session.xp = (session.xp or 0) + gave.xp
+        if gave.rep then
+            local info = ns.db.mobs[npc] or { hp = {}, at = {}, name = gave.name }
+            ns.db.mobs[npc] = info
+            info.rep = info.rep or {}
+            for faction, n in pairs(gave.rep) do info.rep[faction] = n end
+        end
+    end
 
     -- Kill time: the last fight, shared evenly between the corpses looted after it.
     local t = now()

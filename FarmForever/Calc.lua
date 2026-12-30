@@ -283,6 +283,10 @@ function C.loops(rows, byKey, o)
             local gold, used = C.loop(row.cell, others)
             if #used > 1 and gold > row.theory * C.LOOP_GAIN then
                 row.alone, row.theory, row.loop = row.theory, gold, used
+                if row.cell.xp then
+                    row.xpTheory = 0
+                    for _, u in ipairs(used) do row.xpTheory = row.xpTheory + (byKey[u.key].cell.xp or 0) * u.share end
+                end
                 claimed[row.key] = row.key
                 for i = 2, #used do
                     if used[i].share >= 0.5 then claimed[used[i].key] = row.key end
@@ -293,6 +297,53 @@ function C.loops(rows, byKey, o)
     for key, anchor in pairs(claimed) do
         if key ~= anchor then byKey[key].partOf = anchor end
     end
+end
+
+-- Experience --------------------------------------------------------------------------------
+-- How far below you a mob can be before it's worth less and less, by your level.
+local ZERO_DIFF = { { 7, 5 }, { 9, 6 }, { 11, 7 }, { 15, 8 }, { 19, 9 }, { 29, 11 }, { 39, 12 }, { 44, 13 }, { 49, 14 }, { 54, 15 }, { 59, 16 } }
+C.MAX_LEVEL = 60       -- nothing gives experience from here on
+C.XP_KILLS = 20        -- kills with their experience seen before the formula is corrected by them
+
+-- greyLevel is the highest mob level that gives nothing at your level.
+function C.greyLevel(plvl)
+    if plvl <= 5 then return 0 end
+    if plvl <= 39 then return plvl - 5 - math.floor(plvl / 10) end
+    if plvl <= 59 then return plvl - 1 - math.floor(plvl / 5) end
+    return plvl - 9
+end
+
+-- mobXP is the experience a mob gives you alone, by the original game's formula and without
+-- the rested bonus.
+function C.mobXP(plvl, mlvl, cls)
+    if not plvl or not mlvl or mlvl < 1 or plvl >= C.MAX_LEVEL or mlvl <= C.greyLevel(plvl) then return 0 end
+    local xp = plvl * 5 + 45
+    if mlvl >= plvl then
+        xp = xp * (1 + 0.05 * math.min(mlvl - plvl, 4))
+    else
+        local zero = 17
+        for i = #ZERO_DIFF, 1, -1 do
+            if plvl <= ZERO_DIFF[i][1] then zero = ZERO_DIFF[i][2] end
+        end
+        xp = xp * math.max(0, 1 - (plvl - mlvl) / zero)
+    end
+    if cls == "elite" or cls == "rareelite" then xp = xp * 2 end
+    return xp
+end
+
+-- infoXP is mobXP for a mob whose level varies: the middle of what its levels give.
+function C.infoXP(plvl, info)
+    local low, high = info and (info.min or info.max), info and (info.max or info.min)
+    if not low or not high or low < 1 then return 0 end
+    local sum, n = 0, 0
+    for l = low, math.min(high, low + 10) do sum, n = sum + C.mobXP(plvl, l, info.cls), n + 1 end
+    return n > 0 and sum / n or 0
+end
+
+-- xpText writes experience an hour: "54.3k", "980".
+function C.xpText(xp)
+    if xp >= 1000 then return ("%.1fk"):format(xp / 1000) end
+    return ("%d"):format(xp + 0.5)
 end
 
 function C.median(list)

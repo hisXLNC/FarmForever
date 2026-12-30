@@ -283,6 +283,36 @@ function R.guideSpots(guide)
     return at
 end
 
+-- xpFactor corrects the original game's experience formula by what your own kills really gave
+-- (without the rested bonus), once there are enough of them. 1 until then.
+function R.xpFactor(db, char)
+    local seen, should, kills = 0, 0, 0
+    for _, r in pairs(char.kills or {}) do
+        if (r.xpKills or 0) > 0 then
+            local each = C.infoXP(r.plvl, (mobInfo(db, r.npc)))
+            if each > 0 then
+                seen, should, kills = seen + (r.xp or 0), should + each * r.xpKills, kills + r.xpKills
+            end
+        end
+    end
+    if kills < C.XP_KILLS then return 1, kills end
+    return math.max(0.3, math.min(3, seen / should)), kills
+end
+
+-- Mobs whose kills cost you standing with a faction. What the game says after a kill (Track)
+-- counts for any mob; these are known from the original game before you've killed one.
+R.REP_LOSS = {}
+for _, npc in ipairs({ 6184, 6185, 6186, 6187, 6188, 6189, 11516, 11553 }) do R.REP_LOSS[npc] = "Timbermaw Hold" end
+
+-- repLoss says which faction a mob's death costs you standing with, and how much when seen.
+function R.repLoss(db, npc)
+    local seen = db.mobs[npc] and db.mobs[npc].rep
+    if seen then
+        for faction, n in pairs(seen) do return faction, n end
+    end
+    return R.REP_LOSS[npc]
+end
+
 -- spots ranks farm spots for a character. me is its stats, price values an item in copper.
 function R.spots(db, char, me, price, opts)
     opts = opts or {}
@@ -292,12 +322,13 @@ function R.spots(db, char, me, price, opts)
     if elites == nil then elites = ns.db and ns.db.settings and ns.db.settings.elites or false end
     local drops, spots = {}, {}
     local guideAt = R.guideSpots(opts.guide or ns.GUIDE)
+    local xpFactor = level < C.MAX_LEVEL and R.xpFactor(db, char) or 0
 
     local function spot(map, cx, cy)
         local key = ns.spotKey(map, cx, cy)
         local s = spots[key]
         if not s then
-            s = { key = key, map = map, cx = cx, cy = cy, mobs = {}, you = { value = 0, farm = 0 }, players = {} }
+            s = { key = key, map = map, cx = cx, cy = cy, mobs = {}, you = { value = 0, farm = 0, xp = 0, xpFarm = 0 }, players = {} }
             spots[key] = s
         end
         return s
@@ -342,6 +373,11 @@ function R.spots(db, char, me, price, opts)
         if not sender then
             if math.abs(r.plvl - level) <= 2 then
                 s.you.value, s.you.farm = s.you.value + value, s.you.farm + r.farm
+                if (r.xpKills or 0) > 0 then
+                    -- Records from before experience was counted have it for some of their kills.
+                    s.you.xp = s.you.xp + r.xp / r.xpKills * r.kills
+                    s.you.xpFarm = s.you.xpFarm + r.farm
+                end
                 m.ownKills, m.ownCombat = m.ownKills + r.kills, m.ownCombat + r.combat
                 m.simKills, m.deaths = m.simKills + r.kills, m.deaths + (r.deaths or 0)
                 m.ownDeaths = m.ownDeaths + (r.deaths or 0)
@@ -443,16 +479,18 @@ function R.spots(db, char, me, price, opts)
                     sure[id] = (sure[id] or 0) + w * per[id] * (dm and dm.sure and dm.sure[id] or 1)
                 end
                 mobs[#mobs + 1] = { npc = npc, info = info, name = info.name or ("mob " .. npc), th = th, perKill = valuePerKill,
+                    xp = C.infoXP(level, info) * xpFactor, rep = R.repLoss(db, npc),
                     w = w, items = per, status = status, why = why, yourTTK = m.ownKills > 0 and m.ownCombat / m.ownKills or nil,
                     drops = d.kills, ownKills = m.ownKills, spawns = sp and sp.count, respawn = sp and sp.respawn,
                     fromData = dm and d.kills < R.DATA_KILLS or nil, rough = dm and dm.new and d.kills + (dm.counted or 0) < R.DATA_KILLS or nil }
             end
         end
         if #mobs > 0 then
-            local value, secs, status, why, cap = 0, 0, "ok", nil, nil
-            local safety
+            local value, secs, xp, status, why, cap = 0, 0, 0, "ok", nil, nil
+            local safety, rep
             for _, mob in ipairs(mobs) do
-                value, secs = value + mob.w * mob.perKill, secs + mob.w * mob.th.cycle
+                value, secs, xp = value + mob.w * mob.perKill, secs + mob.w * mob.th.cycle, xp + mob.w * mob.xp
+                if mob.rep and mob.w / totalW >= 0.15 then rep = rep or mob.rep end
                 -- A mob that's only an occasional wanderer there doesn't rule the spot out.
                 if mob.w / totalW >= 0.15 and worse(mob.status, status) then status, why = mob.status, mob.why end
                 -- You can't kill them faster than they come back.
@@ -483,15 +521,19 @@ function R.spots(db, char, me, price, opts)
             local worth, steady, luck = R.steady(items, value / totalW, kph, price, sure)
             local main, over = R.mainDrops(steady, price, trend)
             local perKill = worth * R.busyFactor(busy)
+            local xpKill = xp / totalW * R.busyFactor(busy)
             local row = { key = s.key, map = s.map, cx = s.cx, cy = s.cy, mobs = mobs, status = status, why = why, safety = safety,
                 theory = kph * perKill, busy = busy, main = main, over = over, items = items, luck = luck,
                 -- For loops: the seconds of an hour it takes to kill all that spawns here in
                 -- that hour, and what that makes. A spot nobody has counted fills the hour.
-                cell = { key = s.key, time = cap and cap * cycle or 3600, gold = (cap or kph) * perKill },
+                cell = { key = s.key, time = cap and cap * cycle or 3600, gold = (cap or kph) * perKill,
+                    xp = (cap or kph) * xpKill },
+                xpTheory = kph * xpKill, rep = rep,
                 up = s.spawns and spawned or nil,
                 guide = guideAt[s.key], kph = kph, cap = cap, capped = capped, spawns = s.spawns and spawned or nil,
                 walk = overhead, mx = s.mx, my = s.my }
             if s.you.farm >= 120 then row.you, row.youTime = s.you.value / s.you.farm * 3600, s.you.farm end
+            if s.you.xpFarm >= 120 then row.youXp, row.youXpTime = s.you.xp / s.you.xpFarm * 3600, s.you.xpFarm end
             local list, playersTime = {}, 0
             for _, p in pairs(s.players) do
                 if p.farm >= 300 then
@@ -514,6 +556,7 @@ function R.spots(db, char, me, price, opts)
         join = function(a, n) return n.safety ~= "no" and C.ORDER[n.safety] <= C.ORDER[a.safety] end })
     for _, row in ipairs(made) do
         row.expected = C.estimate(row.theory, row.players, row.playersTime, row.you, row.youTime)
+        if level < C.MAX_LEVEL then row.xp = C.estimate(row.xpTheory, nil, nil, row.youXp, row.youXpTime) end
         if row.status ~= "no" or opts.showUnsafe then rows[#rows + 1] = row end
     end
     -- Popular spots from guides that nobody using the addon has seen yet: worked out the same way,
@@ -535,7 +578,20 @@ function R.spots(db, char, me, price, opts)
                 mobs = { { npc = 0, info = info, name = g.mobs, th = th, perKill = perKill, w = 1, status = status, why = why,
                     drops = 0, ownKills = 0 } } }
             row.expected = C.estimate(row.theory)
+            if level < C.MAX_LEVEL then row.xp = th.kph * C.infoXP(level, info) * xpFactor end
             if status ~= "no" or opts.showUnsafe then rows[#rows + 1] = row end
+        end
+    end
+    -- Gold and experience together: how close a spot comes to the best gold and to the best
+    -- experience of the places you can farm, half each, out of 100.
+    if level < C.MAX_LEVEL then
+        local gold, xp = 0, 0
+        for _, row in ipairs(rows) do
+            if row.status ~= "no" then gold, xp = math.max(gold, row.expected or 0), math.max(xp, row.xp or 0) end
+        end
+        for _, row in ipairs(rows) do
+            row.both = (gold > 0 and math.min(1, (row.expected or 0) / gold) or 0) * 50
+                + (xp > 0 and math.min(1, (row.xp or 0) / xp) or 0) * 50
         end
     end
     -- The trip there, by Polestar's travel planner when it's installed, takes its share of an
